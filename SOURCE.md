@@ -207,7 +207,8 @@ After that the 8051 writes one coefficient at a time (`dsp_wr`): command 0xEA, t
 ### Writes that get stuck
 
 Measured on a real unit: a write to a slot that the program never reads stays in the host port, and the **next** write, to whatever slot, is
-stored with the stuck one's data, whole or in part. A host read of the stuck slot frees it (60 times of 60).
+stored with the stuck one's data, whole or in part. A host read of the stuck slot frees it (60 times of 60), but the
+value is lost: slots that no program read kept their old value, whatever was written to them.
 
 The built-in programs are known, so the firmware never makes such a write. For a program from outside (program 5, ops 09-0B, op 05, the
 autoload) it works out what the program reads while the instructions pass through: `rm_word` looks at each one and keeps a bit for every slot
@@ -224,10 +225,9 @@ An `rptk` ends it for `c*` until the next `lcak`, since the repeated instruction
 
 What is not known to be read must be written all the same when a program is loaded: 0 to every slot, a stored program's coefficients. `all_reads`
 does that while a helper program runs that has a `lacc` for each slot, so that every write lands; the real program is
-loaded after it. This relies on the coefficient memory keeping its contents through a program load (command 0x66). **That has not been checked on
-its own on a real unit.** Programs 0-4 do not depend on it: they get all their values after the load. To check it on a unit with any build 2 or 3:
-load program 4, write a value to slot F0 with op 02 and read it with op 01, send Program Change 0, read slot F0 again. No built-in program or start value
-uses F0, so it must still have the value.
+loaded after it. This relies on the coefficient memory keeping its contents through a program load (command 0x66). Checked on a real
+unit: two sets of values in ten slots that no built-in program reads stayed as they were through five short loads and one long one (0.18 s)
+each. Programs 0-4 do not depend on it: they get all their values after the load.
 
 Op 02 of the monitor may write any slot. It reads the slot back before anything else is written, which frees it. Without the usual ending
 that is not possible, so ops 01 and 02 are refused then (`RM_HOST`).

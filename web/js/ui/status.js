@@ -1,12 +1,12 @@
 /**
  * What has been proven on a real unit through the browser. Everything else carries a small 'untested' label in the page.
  * After a test on the hardware set `tested: true` here; nothing else has to change. The demo unit does not count: it is an
- * emulation. (All that is true below was tried with build 2 of the firmware.) @module ui/status
+ * emulation. @module ui/status
  */
 import { h } from './dom.js';
 
-/** Shown on the start screen and in Help. When build 3 has run on a real unit make it '': the page then says nothing. */
-export const BUILD_NOTE = 'Build 3 of the firmware has not been tried on a real unit yet; build 2 has. This page is made for both, and the demo unit runs the final build 3.';
+/** A line for the start screen and Help about a firmware build that has not run on a real unit yet; '' = nothing to say. */
+export const BUILD_NOTE = '';
 
 /** feature -> what is to be proven, and whether it has been. @type {Record<string, {what: string, tested: boolean}>} */
 export const STATUS = {
@@ -31,9 +31,9 @@ export const STATUS = {
   setups: { what: 'saving, loading and erasing setups', tested: true },
   setupFiles: { what: 'setups as files', tested: true },
   lab: { what: 'uploading a DSP program', tested: true },
-  user: { what: 'storing a program of your own in the unit', tested: false },
-  kitChoice: { what: 'the 808 kit of programs 1 and 3', tested: false },
-  clap: { what: 'the max 606\'s clap', tested: false },
+  user: { what: 'storing a program of your own in the unit', tested: true },
+  kitChoice: { what: 'the 808 kit of programs 1 and 3', tested: true },
+  clap: { what: 'the max 606\'s clap', tested: true },
   install: { what: 'a DSP program that starts at power-on', tested: false },
 };
 

@@ -56,8 +56,7 @@ tests' data again ([tests/README.md](tests/README.md)).
 
 ## What has been tried on a real unit
 
-**Build 3 has not been tried on a real unit yet**; the features below were tried with build 2. The page says so too: `BUILD_NOTE` in
-`js/ui/status.js`.
+`tests/real_unit.py` passed on a real unit with build 3. Following a MIDI clock and the live input were tried with build 2.
 
 Whatever has only run on the demo unit carries a small "untested" label in the page. The labels come from one table,
 `js/ui/status.js`: after a test on the hardware set that feature's `tested` to `true`.

@@ -589,8 +589,8 @@ There are eight, 0 to 7, and they stay through power-off. **Slot 0 is the power-
 ## A program of your own
 
 The unit can hold one more DSP program, which a computer sends to it over MIDI. It is then program 5: Program Change 5
-(counted from 0), page `Pr`, and setups can name it. Without one, `Pr` ends at 4 and Program Change 5 is ignored. Tested in
-the emulator only, not yet on a real unit.
+(counted from 0), page `Pr`, and setups can name it. Without one, `Pr` ends at 4 and Program Change 5 is ignored. Tested on
+a real unit with one program and three sets of values.
 
 - It comes as it was stored: the firmware does not send the panel's values to it. Until you turn a page's wheel or send a CC,
   the panel shows the values from before.
@@ -925,7 +925,7 @@ What is in the EEPROM:
 ### Loading a DSP program by SysEx
 
 Ops 09, 0A and 0B put a TMS57002 program into the DSP without touching the EEPROM, for trying programs out and for those too
-long to [store](#a-program-of-your-own). Nothing is stored: the program is gone after the next program change or power-off. Tested in the emulator only, not yet on a real unit.
+long to [store](#a-program-of-your-own). Nothing is stored: the program is gone after the next program change or power-off. Tested on a real unit.
 
 1. `09`. Reply `49`. The sound stops.
 2. 129 times `0A i hi d0 d1 d2 d3 d4 d5`, `i` = 0 to 128 (128 is sent as 0). Each frame carries two words of three bytes, high byte

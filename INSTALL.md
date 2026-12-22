@@ -7,8 +7,8 @@ new firmware means a new chip. Nothing in the unit is modified: put the original
 minutes before you open it, and do not touch the power supply. If you are not used to working inside mains equipment, ask
 someone who is.
 
-What follows was done on one unit, with build 2. Yours may differ in details. The present images are build 3, which has not yet
-been tested on a real unit ([status](README.md#status)).
+What follows was done on one unit, with builds 2 and 3. Yours may differ in details. The present images are build 3
+([what was tested](README.md#status)).
 
 ## What you need
 

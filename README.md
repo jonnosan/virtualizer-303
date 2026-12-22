@@ -58,7 +58,7 @@ Its source is in [web/](web/), with a [README](web/README.md) of its own.
 | [MANUAL.md](MANUAL.md) | The user manual: panel, sounds, sequencer, every MIDI message, MIDI implementation chart |
 | [INSTALL.md](INSTALL.md) | Burning and fitting the chip, first power-on, going back to the original |
 | [SOURCE.md](SOURCE.md) | How the source is organised and how to build and test it |
-| [firmware/](firmware/) | The images to burn, with their checksums. They are build 3, not yet tested on a real unit ([Status](#status)) |
+| [firmware/](firmware/) | The images to burn, with their checksums. They are build 3 ([Status](#status)) |
 | [web/README.md](web/README.md) | The web editor: how to serve, test and change it |
 | [web/docs/dsp-program-format.md](web/docs/dsp-program-format.md) | The file format of the DSP programs that the web editor's lab loads |
 | [THIRD_PARTY.md](THIRD_PARTY.md) | Parts from other projects and their licences |
@@ -75,21 +75,18 @@ you load your backup or do a factory reset, which brings back the factory preset
 Version 3.03. The chip identifies itself as `DSP1000P fw 3.03 b3`, and its SysEx ping reports build 3 ([how to tell it
 from earlier builds named b3](MANUAL.md#which-build-is-it)).
 
-**Build 3 has not yet been tested on a real unit.** It passes all tests in the emulator. Build 2 before it was tested on one
-unit, as the table says. Since then the routines that drive the board (tick, keys, wheel, serial port, EEPROM, DSP load) were
-written anew, some faults were fixed, the display was changed, the big 606 kit got a clap in place of its compressor, programs 1
-and 3 a choice of kit, and ways to load a DSP program by SysEx and to store one were added. The other four
-DSP programs are the same, byte for byte. The new 606 kit was played on the unit under build 2, written into the EEPROM by SysEx
-and loaded into the DSP from there: all 16 hits within 1.4 dB of the simulation. Reports are welcome.
+Build 3 was tested on one unit, as the table says. Reports from others are welcome.
 
-| Tested with build 2 | How |
+| What | How |
 |---|---|
-| Voices of all five programs, both outputs | on the real unit, played over MIDI, recorded, and compared with a simulation of the DSP: average levels within 1 dB |
-| MIDI clock, start, stop, a clock that disappears | on the real unit |
+| Voices of programs 0-4, both kits of programs 1 and 3, the clap, the pans, both outputs | on the real unit: played over MIDI, recorded, and compared with a simulation of the DSP. Average levels within 1 dB, the noise of the clap within 2 dB |
+| Program 5: storing, choosing, playing, removing | on the real unit, the same way: one synth program with three sets of values, levels within 1 dB |
+| Tempo, MIDI clock, start, stop, a clock that disappears | on the real unit |
 | Saving and loading setups 1-7 | on the real unit, over MIDI |
 | Fast program changes, long dense MIDI streams | on the real unit (see [Known limits](MANUAL.md#known-limits)) |
-| Live input and FX mode, left input | on the real unit with a test tone |
-| Keys, wheel, lights as hardware | on the real unit: every key, both wheel directions, every key light and both ladders |
+| The web editor | on the real unit, all but a DSP program that starts at power-on |
+| Live input and FX mode, left input | on the real unit with a test tone, with build 2 |
+| Keys, wheel, lights as hardware | on the real unit, with build 2: every key, both wheel directions, every key light and both ladders |
 | What each panel page and key does, display labels, messages | in the emulator; on the real unit only partly |
 | Setup 0 coming back after a power cycle | in the emulator only |
 | Likeness to a real TB-303, TR-606 or TR-808 | not compared side by side with the originals |
