@@ -13,6 +13,7 @@ DSP lab reads it, checks it and runs it on a unit with firmware 3.03. The exampl
 - [What the firmware does to your program](#what-the-firmware-does-to-your-program)
 - [Slots you do not use](#slots-you-do-not-use)
 - [What an upload does](#what-an-upload-does)
+- [Keeping it in the unit: program 5](#keeping-it-in-the-unit-program-5)
 - [Starting at power-on](#starting-at-power-on)
 
 ## The file
@@ -149,16 +150,18 @@ The program runs once for every sample, 46,875 times a second. **Errors** stop a
 `bioz` must name the `idle`. With a wrong target the program never waits for the next sample.
 
 **Warnings** point at likely mistakes: a product read one instruction too early, delay memory accesses less than 14
-instructions apart, a value for a slot that the program never reads, slots that the firmware writes and the program does not read.
+instructions apart, a value for a slot that the program never reads, slots that the firmware writes and the program reads only behind a
+branch or not at all.
 
-Read every slot that you want to set, **and every slot that the firmware writes**, in **every** sample, on no branch. A write lands when
-the program reads the slot. A write to a slot that the program never reads is not simply lost: it spoils the next write
-([Slots you do not use](#slots-you-do-not-use)).
+Read every slot that you want to set in **every** sample, before the first branch. A write lands when the program reads the slot. If the
+program is to run in units with an earlier build of the firmware too, it must also read **every slot that the firmware writes**: see
+[Slots you do not use](#slots-you-do-not-use).
 
 ## What the firmware does to your program
 
 The upload sets the firmware's program number to 0, its full 303 voice. The firmware does not know that another program runs. It
-goes on writing the slots of that voice. Your program must read them all, and you choose what you respond to by what you do with them:
+goes on writing the slots of that voice, as far as [your program reads them](#slots-you-do-not-use). You choose what you respond to by what
+you do with them. The same holds for [program 5](#keeping-it-in-the-unit-program-5):
 
 | When | Slot | Value |
 |---|---|---|
@@ -198,9 +201,9 @@ CC 81 (drive) and 82 (output level) have only their plain slots, c(2b) and c(2c)
 - **Panel pages** write the same slots as their CCs.
 - **The LFOs** write their target's slots every 8 ms while their depth is not 0.
 - **Any other slot is yours**: c(00) to c(0f), c(60) to c(fe) and the gaps in between. The page can set all of them.
-- **Program Change 0 does nothing**, as the firmware believes that program 0 runs already. Program Change 1 to 4, the panel's `Pr` page
-  and a setup with program 1 to 4 load that program, and yours is gone from the DSP. So does switching the unit off.
-- **A setup with program 0** only writes its values to the slots above.
+- **A program change**, also to 0, a step on the panel's `Pr` page and any setup load one of the unit's own programs, and yours is gone from
+  the DSP. So does switching the unit off. In earlier builds Program Change 0 does nothing, as they believe that program 0 runs already,
+  and a setup with program 0 only writes its values to the slots above.
 - **The drum channel and drum patterns** do nothing, as in program 0.
 - A program load does not clear the slots. The upload sets all that you read.
 
@@ -210,7 +213,13 @@ The chip holds a write until the program reads its slot. When the program never 
 whatever slot, is stored with the held data, wholly or in part** (measured on a real unit). A note with an accent then gives the
 next note a wrong pitch, or a controller puts a full-scale value into a filter or a level, which can be loud.
 
-So read each slot that the firmware writes, also those you have no use for. A plain `lacc` is enough: put them in front of the
+**The released build 3 leaves such writes out.** While it loads a program it looks through the instructions and notes which slots they read.
+It counts `c(xx)`, and `c*` after an `lcak` (with each `c*+` one on), up to the first branch, `lcac` or the `idle`. An `rptk` ends it for `c*` until the
+next `lcak`, and so does an `lcaa`. What it does not count is not written: that note or controller then does nothing. The check warns
+when your program reads such a slot only in a way that is not counted.
+
+**Earlier builds write them all.** (The page says which one your unit has: "early", or build 2.) For those read each slot that the firmware
+writes, also those you have no use for. A plain `lacc` is enough: put them in front of the
 ending, where the value in `A` is no longer needed. The examples do that.
 
     lacc c(1f)                  # not used, only read
@@ -221,23 +230,24 @@ ending, where the value in `A` is no longer needed. The examples do that.
 | always | c(10), c(11), c(13) to c(15), c(17) to c(1d), c(1f) to c(2f), c(31) to c(33), c(36), c(3f), c(48) to c(4f), c(51) |
 | to [start at power-on](#starting-at-power-on) | also c(0a), c(0b), c(12), c(16), c(1e), c(30), c(34), c(35), c(37) to c(3e), c(40) to c(47), c(52) to c(54) |
 
-The check names the ones that are missing, and the button next to it adds them. They cost one instruction each, 70 in all. The page itself
+The check names the ones that are missing, and the button next to it adds them. They cost one instruction each, 70 in all. When you store a
+program in the unit, the page leaves out the ones just before the ending, since such a unit does not need them. The page itself
 writes a value again when it does not read back right, but it cannot do that for what the firmware writes. The demo unit does the same
 as the chip here, always with the whole of the held data.
 
-In the other four program numbers the firmware would hold back most writes, so the number must stay 0 while your program runs.
+In program numbers 1 to 4 the firmware goes by what its own program reads, so the number must stay 0 while your program runs.
 
 ## What an upload does
 
-Build 2 of the firmware can load a DSP program only from its EEPROM, where the 8 setups are. Build 3 can also take one straight over SysEx
+Build 2 of the firmware can load a DSP program only from its EEPROM, where the 8 setups are, and behind them program 5. Build 3 can also take one straight over SysEx
 ([MANUAL.md](https://github.com/jonnosan/virtualizer-303/blob/main/MANUAL.md#loading-a-dsp-program-by-sysex)), but the page uses the way
-that works with both. So the upload borrows the EEPROM:
+that works with every build. So the upload borrows the EEPROM:
 
 1. It checks the package and the unit's firmware.
 2. It reads the 774 bytes from EEPROM 0x000 and keeps them in the browser's storage.
 3. It writes the program there and reads it back. If another program was installed for power-on, it switches that start off first, and on
    again at the end: a unit left half-way starts with its own program.
-4. It lets the unit load the program (about 0.2 s without sound), sets the program number to 0 and writes the starting values.
+4. It lets the unit load the program (up to 0.22 s without sound), sets the program number to 0 and writes the starting values.
 5. It writes the 774 bytes back and compares them. Only then it drops the copy in the browser.
 
 This takes about half a minute. Your program goes on running from the DSP's own memory. Turn your monitors down before you try a new
@@ -247,11 +257,35 @@ If the cable or the page fails on the way, the page finds the kept copy the next
 the unit until that is done. **Back to the firmware** loads the unit's own program again, with the panel's sound if the unit's MIDI
 channel is not off.
 
+## Keeping it in the unit: program 5
+
+Units with the released build 3 can keep one program of your own. It is then program 5, and needs no computer: page `Pr`, Program Change 5
+(counted from 0) or a setup starts it. "Store in the unit" in the DSP lab puts it there, in about 10 seconds:
+
+1. It reads what is in that place, to put it back if something goes wrong.
+2. It takes the first byte away, so that no program counts as stored, then writes the rest, and the first four bytes last. A transfer that breaks
+   off leaves no program, never half of one.
+3. It reads everything back, compares it, and asks the unit whether it takes the program.
+4. It starts it.
+
+- **What it overwrites**: the program stored there before, and preset data of the original firmware (EEPROM 0x180 to 0x3E7). The setups are not
+  touched. [INSTALL.md](https://github.com/jonnosan/virtualizer-303/blob/main/INSTALL.md) says how to save the unit's memory first.
+- **What is stored**: the instructions, the starting values and a name of 8 characters. If the program runs from the lab at that moment, its controls
+  are stored as they stand. The controls themselves, notes and texts are not in the unit: keep the file.
+- **How large**: at most 200 instructions, and 600 bytes, with 3 for each instruction and 5 for each value that is not 0. It must have the two usual
+  setup words. The page says how much a program takes. [MANUAL.md](https://github.com/jonnosan/virtualizer-303/blob/main/MANUAL.md#how-it-is-stored)
+  has the bytes.
+- **It always comes as it is stored**: the panel's values are not sent to it. What you change later is not kept.
+- **Switching to it takes up to 0.19 s**, against 0.02 s for the others. MIDI that comes meanwhile waits, up to 63 bytes.
+- "Open the stored one" reads it back into the editor, without comments. "Remove it" takes it away.
+- An upload uses part of this place for half a minute and puts it back. A program that starts at power-on (below) lies over it, so you cannot have both.
+
 ## Starting at power-on
 
-A program can stay in the EEPROM and start by itself (marker 0xA3 at EEPROM 0x3F8). The price:
+This is the older way, which also works in earlier builds and for programs that are too long for number 5. A program can stay in the EEPROM and
+start by itself (marker 0xA3 at EEPROM 0x3F8). The price:
 
-- **The 8 setups are gone from the unit** while it is installed. The page keeps them in this browser and offers them as a file. Removing the
+- **The 8 setups are gone from the unit** while it is installed, and so is a stored program 5. The page keeps them in this browser and offers them as a file. Removing the
   program puts them back.
 - **Do not save setups on the unit** meanwhile (STORE, CC 117): each would overwrite 48 bytes of the program.
 - **The starting values of the package are not used at power-on.** The firmware writes the 303 voice's values instead:
@@ -267,9 +301,10 @@ A program can stay in the EEPROM and start by itself (marker 0xA3 at EEPROM 0x3F
 | c(40) to c(43) | 0.49995, 0.34820, 0.11226, 0.03954 |
 | c(46) | `decayMs` 200 |
 | c(4d) | 1/32 |
+| c(4f) | 26 / 128; 0 in earlier builds |
 | the others of c(10) to c(4f) and c(51) to c(54) | 0, written by the firmware |
 | every other slot | 0, as nothing has written it |
 
-The program must read all the slots that the firmware writes then: [Slots you do not use](#slots-you-do-not-use). A program that is to
+In earlier builds the program must read all the slots that the firmware writes then: [Slots you do not use](#slots-you-do-not-use). A program that is to
 work at power-on should take its settings from these slots, as the example "Saw synth" does. The page lists the slots
 that would differ, and can write the package's values when it is connected.

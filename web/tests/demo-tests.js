@@ -32,7 +32,9 @@ async function firmware() {
   return new Uint8Array(await (await fetch('../assets/firmware-3.03-plain.bin')).arrayBuffer());
 }
 const PING = [0xF0, 0x00, 0x20, 0x32, 0x7F, 0x07, 0x48, 0x00, 0xF7];
-const PING_REPLY = 'f00020320007084003030300f7';
+/** The answer to a ping says version 3.03, build 3. What follows that differs from build to build: it is not looked at. */
+const PING_REPLY = 'f000203200070840030303';
+const isPing = (msg, note) => same(hex(msg).slice(0, PING_REPLY.length), PING_REPLY, note);
 function peek(space, addr, n) {
   return [0xF0, 0, 0x20, 0x32, 0x7F, 7, 0x48, 1, space, addr & 0x7F, (addr >> 7) & 0x7F, addr >> 14, n, 0xF7];
 }
@@ -101,17 +103,19 @@ const word24 = (out, at, v) => {
   out[at + 2] = v >> 16;
 };
 
-/** Firmware and DSP together give the same samples as the Python board driving the Python DSP, for all five programs. */
+/** Firmware and DSP together give the same samples as the Python board driving the Python DSP, for the five programs and a stored one. */
 async function soundParity(compile) {
-  const { programs } = await json('demo-sound.json');
+  const { programs, stored } = await json('demo-sound.json');
   const image = await firmware();
+  const eeprom = freshEeprom();
+  eeprom.set(unhex(stored), 0x180);
   const notes = [];
   for (const p of programs) {
-    const unit = new Machine(image, null, { compile, eepromWriteCycles: 0 });
+    const unit = new Machine(image, eeprom, { compile, eepromWriteCycles: 0 });
     const { board } = unit;
     board.runMs(400);
     board.midiIn([0xC0, p.program]);
-    board.runMs(200);
+    board.runMs(400);
     unit.startSound();
     assert(unit.chip.compiled === compile, `compiled: ${unit.chip.compiled}`);
     const todo = p.script.slice(), one = new Int32Array(2), buf = new Uint8Array(256 * 6);
@@ -128,7 +132,7 @@ async function soundParity(compile) {
     same(crc32(d), p.d, `program ${p.program}: data memory at the end`);
     notes.push(p.blocks.length * 256);
   }
-  return `${notes.join(', ')} samples of programs 0-4, bit for bit`;
+  return `${notes.join(', ')} samples of programs 0-5, bit for bit`;
 }
 
 /** Random programs: every instruction, saturation, odd addressing. */
@@ -340,7 +344,7 @@ async function portBasics() {
   same(typeof port.name, 'string', 'name');
   port.send(PING);                                                      // before the unit has started
   await until(() => got.length, 3000, 'the first ping');
-  same(hex(got[0]), PING_REPLY, 'ping');
+  isPing(got[0], 'ping');
   let worst = 0;
   for (let i = 0; i < 10; i++) {
     const t0 = performance.now();
@@ -393,7 +397,7 @@ async function persistence() {
   port = createDemoPort();
   got = listen(port);
   await port.ready;
-  same(hex(await ask(port, got, PING)), PING_REPLY, 'with rubbish in the storage');
+  isPing(await ask(port, got, PING), 'with rubbish in the storage');
   port.close();
   localStorage.removeItem(STORAGE_KEY);
   return 'kept, kept, forgotten, rubbish ignored';
@@ -409,24 +413,33 @@ async function liveSound() {
   await port.startSound();
   await port.startSound();                                              // twice does no harm
   const { context, gain } = port.sound;
-  const ear = new AnalyserNode(context, { fftSize: 32768, smoothingTimeConstant: 0 });
-  gain.connect(ear);
+  const sides = new ChannelSplitterNode(context, { numberOfOutputs: 2 });
+  gain.connect(sides);
+  const ears = [0, 1].map((side) => {
+    const ear = new AnalyserNode(context, { fftSize: 32768, smoothingTimeConstant: 0 });
+    sides.connect(ear, side);
+    return ear;
+  });
   port.send([0x90, 45, 90]);                                            // A2, 110 Hz
   await sleep(4000);
-  const y = new Float32Array(16384);
-  ear.getFloatTimeDomainData(y);
-  let best = 0, period = 0;
-  for (let lag = Math.floor(context.sampleRate / 400); lag < context.sampleRate / 60; lag++) {
-    let sum = 0;
-    for (let i = 0; i < 8192; i++) sum += y[i] * y[i + lag];
-    if (sum > best) {
-      best = sum;
-      period = lag;
+  const heard = ears.map((ear) => {
+    const y = new Float32Array(16384);
+    ear.getFloatTimeDomainData(y);
+    let best = 0, period = 0;
+    for (let lag = Math.floor(context.sampleRate / 400); lag < context.sampleRate / 40; lag++) {
+      let sum = 0;
+      for (let i = 0; i < 8192; i++) sum += y[i] * y[i + lag];
+      if (sum > best * 1.001) {                                         // two periods fit as well as one
+        best = sum;
+        period = lag;
+      }
     }
-  }
-  const hz = context.sampleRate / period, peak = Math.max(...y.map(Math.abs));
-  assert(peak > 0.01, `silence (${peak})`);
-  assert(Math.abs(hz - 110) < 1.5, `${hz.toFixed(1)} Hz`);
+    return { hz: context.sampleRate / period, peak: Math.max(...y.map(Math.abs)) };
+  });
+  const [{ hz, peak }, right] = heard;
+  assert(peak > 0.01 && right.peak > 0.01, `silence (${peak}, ${right.peak})`);
+  assert(Math.abs(hz - 110) < 1.5, `left ${hz.toFixed(1)} Hz`);
+  assert(Math.abs(right.hz - 55) < 1, `right, the second oscillator: ${right.hz.toFixed(1)} Hz`);
   const t0 = performance.now();
   await ask(port, got, PING);
   const ping = performance.now() - t0;
@@ -436,9 +449,9 @@ async function liveSound() {
   assert(s.gaps <= 1, `${s.gaps} gaps`);
   await port.stopSound();
   await port.stopSound();
-  same(hex(await ask(port, got, PING)), PING_REPLY, 'ping with the sound off again');
+  isPing(await ask(port, got, PING), 'ping with the sound off again');
   port.close();
-  return `${hz.toFixed(1)} Hz, peak ${peak.toFixed(2)}, load ${(100 * s.load).toFixed(0)} % of a core, ${s.gaps} gaps, `
+  return `${hz.toFixed(1)} Hz left, ${right.hz.toFixed(1)} Hz right, peak ${peak.toFixed(2)}, load ${(100 * s.load).toFixed(0)} % of a core, ${s.gaps} gaps, `
     + `ping ${ping.toFixed(0)} ms, sound card at ${context.sampleRate} Hz`;
 }
 
@@ -446,7 +459,7 @@ async function liveSound() {
 export const tests = {
   'the board against the Python emulator': () => boardParity(0),
   'the same with a real EEPROM write time': () => boardParity(EEPROM_WRITE_CYCLES),
-  'sound of the five programs against the Python simulator, interpreted': () => soundParity(false),
+  'sound of the six programs against the Python simulator, interpreted': () => soundParity(false),
   'random DSP programs, interpreted': () => randomPrograms(false),
   'the output shifter against its definition': moSaturation,
   'speed, interpreted': () => speed(false),
@@ -459,7 +472,7 @@ export const tests = {
 
 /** Run where compiling is allowed. */
 export const compilerTests = {
-  'sound of the five programs against the Python simulator, compiled': () => soundParity(true),
+  'sound of the six programs against the Python simulator, compiled': () => soundParity(true),
   'random DSP programs, compiled': () => randomPrograms(true),
   'compiled against interpreted, longer': compiledAgainstInterpreted,
   'programs that do not compile': fallback,

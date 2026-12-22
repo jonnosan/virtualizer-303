@@ -4,9 +4,10 @@
  */
 import * as wire from '../../js/wire.js';
 import * as P from '../../js/params.js';
-import { SETUP_LENGTH, SLOT_MARK, SLOT_SIZE, SOUND, checksum, parseSetup, setupFromRam } from '../../js/setup.js';
+import { SETUP_LENGTH, SLOT_MARK, SLOT_SIZE, SOUND, checksum, parseSetup, setupFromRam, tooNew } from '../../js/setup.js';
+import * as stored from '../../js/stored.js';
 import { Reassembler, listPorts, openPort } from '../../js/webmidi.js';
-import { KEYS, PAGES, RefusedError, SPACE, TimeoutError, UnidentifiedError, Unit, VerifyError, decodeDisplay } from '../../js/unit.js';
+import { EARLIER_PAGES, KEYS, PAGES, RefusedError, SPACE, TimeoutError, UnidentifiedError, Unit, VerifyError, decodeDisplay } from '../../js/unit.js';
 import { createDemoPort } from '../../js/demo/demo.js';
 import { FakePort } from './fake-port.js';
 
@@ -47,6 +48,11 @@ tests['wire: frames are those of the reference'] = () => {
   return `${V.frames.length} frames`;
 };
 
+tests['the demo unit runs the image that the vectors come from'] = async () => {
+  const image = await (await fetch('../../assets/firmware-3.03-plain.bin')).arrayBuffer();
+  same(hex(new Uint8Array(await crypto.subtle.digest('SHA-256', image))), V.image, 'copy ../build/plain.bin there, or write the vectors again');
+};
+
 tests['wire: bad arguments are refused'] = async () => {
   for (const bad of [() => wire.peek(4, 0, 1), () => wire.peek(0, 0x10000, 1), () => wire.peek(0, 0, 65), () => wire.poke(0, 0, []),
     () => wire.poke(0, 0, [1, 2, 3, 4, 5]), () => wire.poke(0, 0, [256]), () => wire.peek(0, 1.5, 1), () => wire.eeload(0, -1)]) {
@@ -67,7 +73,7 @@ tests['wire: the replies of the running firmware'] = () => {
     }
   }
   const p = wire.parse(unhex(V.replies[0].reply));
-  same([p.version, p.build, p.flags], ['3.03', 3, 0], 'ping');
+  same([p.version, p.build, P.featuresOf(p.flags)], ['3.03', 3, { user: true, clap: true, box: true, calm: true }], 'ping');
   same(new TextDecoder().decode(wire.parse(unhex(V.replies[1].reply)).data), `${V.id} `, 'the ID string');
   return `${V.replies.length} replies`;
 };
@@ -141,21 +147,25 @@ tests['webmidi: a pair becomes a port'] = async () => {
   same(i.opened, 1, 'opened twice, closed once');
 };
 
+/** What the image of the vectors can do. */
+const FULL = P.featuresOf(7);
+
 // ---- params.js against the firmware ----------------------------------------------------------------------------------
 const P303 = P.PARAMS.filter((p) => p.channel === '303' && p.cc !== null);
 const PDRUM = P.PARAMS.filter((p) => p.channel === 'drum' && p.cc !== null);
 
 tests['params: every CC the firmware acts on, and no other'] = () => {
   for (const r of V.responds) {
+    const kit = P.kitOf(r.program, false, FULL);
     const acts = new Set([...Object.keys(r.ram), ...Object.keys(r.dsp)].map(Number));
     if (r.channel === '303') {
       // the 303's values are kept in every program, so programs are checked by the DSP writes below
       const want = new Set(P303.map((p) => p.cc));
       want.delete(123); // changes nothing while no note is held
-      if (r.program) want.delete(88);
+      if (r.program % 5) want.delete(88);
       same(list(acts), list(want), `program ${r.program}, 303`);
     } else {
-      const want = PDRUM.filter((p) => p.programs.includes(r.program)).map((p) => p.cc);
+      const want = PDRUM.filter((p) => p.kit === kit).map((p) => p.cc);
       same(new Set(want).size, want.length, `program ${r.program}: a CC twice`);
       // 30, 52-54 are remembered in every kit; only those of its hits (HITCC) are heard
       const heard = V.drums.ccs.filter((c) => c.kit === V.drums.kitOf[r.program]).map((c) => c.cc);
@@ -172,6 +182,7 @@ tests['params: the programs a control works in'] = () => {
     same(p[0].programs, page.programs, `page ${page.label}`);
     // a page's range and the control's, as the number of values
     const span = p[0].options && p[0].kind !== 'range' ? p[0].options.length - 1 : p[0].max - (p[0].id === 'channelDrum' ? 0 : p[0].min);
+    ok(p[0].needs === (page.label === 'bo' ? 'box' : undefined), `page ${page.label}: needs`);
     if (page.label !== 'tE') same(span, page.max, `page ${page.label}: range`);
   }
   for (const r of V.responds.filter((x) => x.channel === '303')) {
@@ -180,6 +191,7 @@ tests['params: the programs a control works in'] = () => {
     }
   }
   same(PAGES, V.pages.map((p) => p.label), 'the order of the pages');
+  same(PAGES.filter((p) => !EARLIER_PAGES.includes(p)), ['bo'], 'the page that earlier builds lack');
 };
 
 tests['params: RAM addresses and what the bytes mean'] = () => {
@@ -198,7 +210,7 @@ tests['params: RAM addresses and what the bytes mean'] = () => {
   const covered = new Set(Object.keys(V.ramSweep).map(Number));
   same(P303.filter((p) => !covered.has(p.cc)).map((p) => p.cc).sort(), [104, 117, 118, 123], 'the CCs without a sweep');
   for (const [prog, r] of Object.entries(V.drumRam)) {
-    for (const p of PDRUM.filter((x) => x.addr !== null && x.programs.includes(Number(prog)))) {
+    for (const p of PDRUM.filter((x) => x.addr !== null && x.kit === P.kitOf(Number(prog), false, FULL))) {
       same(r.after[p.addr], 70, `${p.id} in program ${prog}`);
     }
   }
@@ -206,7 +218,7 @@ tests['params: RAM addresses and what the bytes mean'] = () => {
 
 tests['params: defaults are those of the firmware'] = () => {
   const ram = unhex(V.defaults.ram);
-  const values = P.valuesFromRam((a) => ram[a], 0);
+  const values = P.valuesFromRam((a) => ram[a], null);
   let n = 0;
   for (const p of P.PARAMS) {
     if (p.default === null || p.addr === null || p.kit) continue;
@@ -214,8 +226,11 @@ tests['params: defaults are those of the firmware'] = () => {
     n++;
   }
   V.defaults.ui.forEach((v, i) => same(P.paramByCC('303', 70 + i).default, v, `CC ${70 + i}`));
+  for (const [cc, v] of Object.entries(V.defaults.osc2)) same(P.paramByCC('303', Number(cc)).default, v, `CC ${cc}`);
+  const level = P.paramById('osc2Level');
+  same([P.defaultOf(level, FULL), P.defaultOf(level, P.NO_FEATURES)], [26, 0], 'the second oscillator, in earlier builds silent');
   for (const pan of V.drums.pans) {
-    for (const [kit, has] of [['808', pan.p808], ['max606', pan.pmax]]) {
+    for (const [kit, has] of [['808', pan.p808], ['max606', pan.pmax], ['max606c', pan.pmax && pan.voice !== 'clap']]) {
       const p = P.PARAMS.find((x) => x.id === `${kit}.${pan.voice}.pan`);
       same([!!p, p?.default, p?.cc], has ? [true, pan.default, pan.cc] : [false, undefined, undefined], `${kit} ${pan.voice} pan`);
       if (p?.addr && kit === '808') same(V.drumRam[2].start[p.addr], p.default, `${p.id} in RAM`);
@@ -246,14 +261,14 @@ tests['params: the curves are the tables in the image'] = () => {
 };
 
 tests['params: drum laws and the values at 64'] = () => {
-  const kits = { 1: '606', 2: '808', 3: 'max606' };
+  const kits = { 1: '606', 2: '808', 3: 'max606', 4: '808s' };
   const full = 2 ** 31;
   const seen = new Set();
   for (const e of V.drums.ccs) {
     const p = PDRUM.find((x) => x.kit === kits[e.kit] && x.cc === e.cc);
     ok(p, `kit ${e.kit} CC ${e.cc}`);
     seen.add(p.id);
-    for (let v = 0; v < 128; v++) {
+    for (let v = 0; v <= p.max; v++) {
       const w = e.table[v >> 1];
       if (e.law === 'decay') {
         near(Math.log(e.mid / full) / Math.log(w / full), P.curves.drumDecay(v), 1e-2, `${p.id} ${v}`);
@@ -271,7 +286,8 @@ tests['params: drum laws and the values at 64'] = () => {
     }
     seen.add(`${p.id}+`);
   }
-  for (const p of PDRUM.filter((x) => !x.id.endsWith('.pan'))) {
+  // (the compressor of the earlier max 606 is in no image any more)
+  for (const p of PDRUM.filter((x) => !x.id.endsWith('.pan') && x.kit !== 'max606c')) {
     ok(seen.has(p.id), `${p.id}: the firmware has no such control`);
     same([p.default, p.centre], [64, 64], p.id);
   }
@@ -287,13 +303,16 @@ tests['params: notes of the kits'] = () => {
     const tidy = (m) => Object.entries(m).map(([v, n]) => [v, list(n)]).sort();
     same(tidy(P.DRUM_NOTES[k]), tidy(want[k]), k);
   }
-  same(P.PROGRAMS.map((p) => (p.kit ? kits.indexOf(p.kit) + 1 : 0)), V.drums.kitOf, 'the kit of every program');
+  same(P.DRUM_NOTES['808s'], P.DRUM_NOTES[606], 'the small 808 has the 606\'s notes');
+  same(P.PROGRAMS.map((p) => (p.kit ? kits.indexOf(p.kit) + 1 : 0)), [...V.drums.kitOf, 0], 'the kit of every program');
+  same([0, 1, 2, 3, 4, 5].map((n) => P.kitOf(n, true, FULL)), [null, '808s', '808', '808s', 'max606', null], 'with the 808 chosen');
+  same([0, 1, 2, 3, 4, 5].map((n) => P.kitOf(n, true)), [null, '606', '808', '606', 'max606c', null], 'in earlier builds');
   same(P.ACCENT_VELOCITY.max606, V.drums.accentVelocity, 'accent');
 };
 
 tests['params: patterns, built-in and random'] = () => {
   const step = ([note, flags]) => (note ? { note, name: P.noteName(note), accent: !!(flags & 1), slide: !!(flags & 2) } : null);
-  const drums = (m) => ({ kick: !!(m & 1), snare: !!(m & 2), closed: !!(m & 4), open: !!(m & 8) });
+  const drums = (m) => ({ kick: !!(m & 1), snare: !!(m & 2), closed: !!(m & 4), open: !!(m & 8), clap: !!(m & 16) });
   same(P.BASS_PATTERNS, V.patterns.bass.map((p) => p.map(step)), 'bass');
   same(P.DRUM_PATTERNS, V.patterns.drums.map((p) => p.map(drums)), 'drums');
   for (let n = 1; n < 128; n++) {
@@ -338,7 +357,7 @@ tests['setup: the slots the firmware wrote'] = () => {
     const ram = unhex(s.ram);
     same(hex(setupFromRam((a) => ram[a])), s.bytes, `slot ${s.slot} from the RAM`);
     same(setup.program, ram[0x79], 'program');
-    const now = P.valuesFromRam((a) => ram[a], setup.program);
+    const now = P.valuesFromRam((a) => ram[a], null);
     for (const [id, v] of Object.entries(setup.values)) same(v, now[id], id);
     const kept = new Set(SOUND.map(([a]) => a));
     const want = P.PARAMS.filter((p) => kept.has(p.addr) && !p.kit && !['run', 'fxMode'].includes(p.id)).map((p) => p.id);
@@ -349,16 +368,56 @@ tests['setup: the slots the firmware wrote'] = () => {
       ok(!parseSetup(bad).ok, `byte ${i} changed`);
     }
   }
+ // the kit and the stored program; and units that have neither
+  const [kits, five] = [3, 4].map((n) => parseSetup(unhex(V.setups.slots[n].bytes)));
+  same([kits.program, kits.values.drumBox, five.program], [1, 127, 5], 'the new ones');
+  same(V.setups.slots.slice(0, 3).map((s) => parseSetup(unhex(s.bytes)).values.drumBox), [0, 0, 0], 'setups without a choice have the 606');
+  same([kits, five].map((s) => [!!tooNew(s), tooNew(s, FULL)]), [[true, null], [true, null]], 'too new for earlier builds');
+  same(tooNew(parseSetup(unhex(V.setups.slots[0].bytes))), null, 'an old one goes everywhere');
   ok(!parseSetup([]).ok && !parseSetup(new Uint8Array(48).fill(255)).ok, 'nothing');
+};
+
+tests['stored: the bytes and messages of the reference'] = () => {
+  const s = V.stored;
+  const words = s.words.map((w) => parseInt(w, 16));
+  const coefs = Object.entries(s.coefs).map(([k, v]) => [parseInt(k, 16), parseInt(v, 16)]).sort((a, b) => a[0] - b[0]);
+  same([stored.BASE, stored.SIZE], [s.base, s.size], 'the place');
+  const data = stored.build('MONO101 and more', words, coefs);
+  same(hex(stored.build(s.name, words, coefs)), s.data, 'the bytes');
+  same([stored.head(data).name, stored.measure(words, coefs)], ['MONO101', { bytes: data.length, problems: [] }], 'the head');
+  const back = stored.parse([...unhex(s.data), 255, 255]);
+  same([back.name, back.words, [...back.coefs]], [s.name, words, coefs.filter((c) => c[1])], 'read back');
+  same(hex(wire.poke(SPACE.EEPROM, stored.BASE, [0])), s.messages[0], 'the first message');
+  same(s.remove, s.messages[0], 'taking it away');
+  for (const at of [0, 1, 2, 3, 4, 100, data.length - 1]) {
+    const bad = data.slice();
+    bad[at] ^= 1;
+    same(stored.parse(bad), null, `byte ${at} changed`);
+  }
+  same(stored.parse(data.slice(0, -1)), null, 'cut short');
+  const problem = (w, c, what) => ok(stored.measure(w, c).problems.length === 1, what);
+  problem([...words.slice(0, 2), ...Array(201).fill(1)], [], '201 instructions');
+  problem([...words.slice(0, 2), ...Array(200).fill(1)], [[1, 1]], '605 bytes');
+  problem([1, 2, 3], [], 'other set-up words');
+  same(stored.build('x', [...words.slice(0, 2), ...Array(200).fill(1)], [[1, 0]]).length, 616, 'the largest');
+  same(['Über  1 zwei', '\u{1F600}', ' a '].map(stored.shortName), ['Uber  1', '', 'a'], 'names');
 };
 
 // ---- unit.js on the fake port ----------------------------------------------------------------------------------------
 const fast = { timeout: 25, eepromTimeout: 30, identified: true };
 
 tests['unit: the display'] = () => {
-  const shots = Object.fromEntries(V.display.map((d) => [d.what, decodeDisplay(unhex(d.ram))]));
-  same(Object.entries(shots).map(([what, d]) => [what, d.text]),
-    [['idle', '--'], ['note 45', '45'], ['CU label', 'CU'], ['CU 105', '105'], ['Pr label', 'Pr'], ['running, random bass', shots['running, random bass'].text]], 'text');
+  const shots = Object.fromEntries(V.display.map((d) => [d.what, decodeDisplay(unhex(d.ram), d.mode)]));
+  const steps = Object.entries(shots).filter(([what]) => what.startsWith('steps'));
+  same(Object.entries(shots).filter(([what]) => !what.startsWith('steps')).map(([what, d]) => [what, d.text, d.shows]),
+    [['idle', '--', 'idle'], ['note 45', '--', 'idle'], ['CU label', 'CU', 'page'], ['CU 105', '105', 'page'], ['a value stays', shots['a value stays'].text, 'page'],
+      ['Pr label', 'Pr', 'page'], ['running, random bass', 'Go', 'message'], ['stopped: the page', 'Pr', 'page'], ['bo label', 'bo', 'page']], 'text');
+  same(steps.map(([, d]) => [d.shows, d.text]), steps.map(() => ['steps', '']), 'the steps');
+  ok(steps.length > 20 && new Set(steps.map(([, d]) => d.step)).size > 10 && steps.some(([, d]) => d.digits[1].char === '?'), 'they go round');
+  same([shots['bo label'].page, decodeDisplay(unhex(V.display.at(-1).ram), 3, EARLIER_PAGES).page], ['bo', 'dS'], 'the page');
+  // earlier builds show the number of a note while nothing else is on show
+  const note = decodeDisplay([V.half[0], V.font['4'], V.font['5'], ...unhex(V.display[0].ram).slice(3)], 0);
+  same([note.text, note.note, note.shows], ['45', 45, 'idle'], 'a note');
   const lit = (d) => Object.keys(d.leds).filter((k) => d.leds[k]);
   same([lit(shots.idle), lit(shots['CU label']), lit(shots['Pr label'])], [[], ['EQ LO'], ['ENGINE L']], 'lights');
   const run = shots['running, random bass'];
@@ -401,6 +460,67 @@ tests['unit: one request at a time, long ones in pieces'] = async () => {
   same(hex(await unit.peek(SPACE.DSP, 8, 8)), '0102030405060708', 'DSP');
   await fails(() => unit.poke(SPACE.DSP, 2, [1, 2, 3, 4]), RangeError, 'half a word');
   same(await unit.eeload(258), 774, 'eeload');
+};
+
+tests['unit: what a build can do comes from its ping'] = async () => {
+  for (const flags of [0, 1, 2, 4, 7, 0x47]) {
+    const port = new FakePort({ program: 1, flags });
+    port.ram[0x23] = 2;                                             // an earlier build has something else there
+    const unit = new Unit(port, fast);
+    const sound = await unit.connect();
+    const f = P.featuresOf(flags);
+    same([unit.features, unit.firmware], [f, { version: '3.03', build: 3, flags }], `flags ${flags}`);
+    same([unit.stored, 'drumBox' in sound.values, sound.kit], [f.user, f.box, '606'], `what it has, ${flags}`);
+    same([unit.set('drumBox', 127), unit.kit], [f.box, f.box ? '808s' : '606'], `the kit, ${flags}`);
+    port.log.length = 0;
+    same([await unit.programChange(5), port.shorts().length], [f.user, f.user ? 1 : 0], `program 5, ${flags}`);
+    await unit.programChange(4);
+    same([unit.kit, unit.set('max606.clap.level', 9), unit.set('max606c.kit.release', 9)], [f.clap ? 'max606' : 'max606c', f.clap, !f.clap], `the max 606, ${flags}`);
+    unit.close();
+  }
+};
+
+tests['unit: another kit for programs 1 and 3 resets its controls'] = async () => {
+  const port = new FakePort({ program: 1, flags: 7 });
+  const unit = new Unit(port, fast);
+  const seen = [];
+  unit.addEventListener('kit', (e) => seen.push(e.detail.kit));
+  await unit.connect();
+  unit.set('606.kick.level', 100);
+  same((await unit.readSound()).values['606.kick.level'], 100, 'set');
+  unit.set('drumBox', 127);
+  const { values } = await unit.readSound();
+  same([values.drumBox, values['808s.kick.level'], '606.kick.level' in values], [127, 64, false], 'the 808');
+  unit.set('808s.kick.level', 90);
+  unit.set('drumBox', 100);
+  same((await unit.readSound()).values['808s.kick.level'], 90, 'the same kit again: nothing changes');
+  port.ram[0x0B] &= 0x7F;                                           // at the panel
+  same((await unit.readSound()).values['606.kick.level'], 64, 'the 606');
+  await unit.programChange(2);
+  unit.set('808.kick.level', 80);
+  unit.set('drumBox', 127);
+  same([(await unit.readSound()).values['808.kick.level'], seen], [80, ['808s', '606']], 'in another program it is only remembered');
+};
+
+tests['unit: a stored program comes and goes'] = async () => {
+  const port = new FakePort({ flags: 7 });
+  const unit = new Unit(port, fast);
+  const seen = [];
+  unit.addEventListener('stored', (e) => seen.push(e.detail.stored));
+  await unit.connect();
+  same([await unit.readStored(), await unit.programChange(5)], [null, false], 'none');
+  port.eeprom.set(unhex(V.stored.data), stored.BASE);
+  port.ram[0x23] = 2;
+  same((await unit.readStored()).name, 'MONO101', 'its name');
+  const t = performance.now();
+  const done = unit.programChange(5);
+  const ping = unit.ping();
+  await done;
+  await ping;
+  ok(port.log.at(-1).t - port.log.at(-2).t > 200 && performance.now() - t > 200, 'nothing goes out while the unit loads it');
+  port.ram[0x23] = 0;
+  await unit.readSound();
+  same([unit.stored, seen], [false, [true, false]], 'told');
 };
 
 tests['unit: lost answers, refusals, wrong read-back'] = async () => {
@@ -530,18 +650,18 @@ for (const build of [2, 3]) tests[`unit: drum pans survive the monitor of build 
   same(port.shorts().filter((m) => m === 'b9 48 0a').length > 1, build === 2, 'put back');
   await unit.programChange(4);
   await unit.peek(SPACE.EEPROM, 0x123, 9);
-  unit.set('max606.snare.level', 100);
+  unit.set('max606c.snare.level', 100);
   same(port.snare, [100, 52], 'snare level with its pan');
   await unit.readSound();
-  unit.set('max606.snare.pan', 90);
+  unit.set('max606c.snare.pan', 90);
   same(port.snare, [100, 90], 'snare pan with its level');
-  same((await unit.readSound()).values['max606.snare.level'], 100, 'known here');
+  same((await unit.readSound()).values['max606c.snare.level'], 100, 'known here');
   const asked = port.log.length;
-  unit.set('max606.snare.level', 101);
+  unit.set('max606c.snare.level', 101);
   same(port.log.length - asked, build === 2 ? 2 : 1, 'messages for the snare level');
   await unit.programChange(1);
   await unit.programChange(4);
-  same((await unit.readSound()).values['max606.snare.level'], 64, 'a program change resets it');
+  same((await unit.readSound()).values['max606c.snare.level'], 64, 'a program change resets it');
 };
 
 tests['unit: polling reports changes once, and a return'] = async () => {
@@ -639,7 +759,7 @@ tests['unit: after a silence nothing but a ping goes out until it is the same un
   Object.assign(port, { build: 2, at: two.at, ram: two.ram, deaf: 0 });
   from = port.log.length;
   await sleep(1300);
-  same(seen, [{ version: '3.03', build: 2, ok: true }], 'noticed');
+  same(seen, [{ version: '3.03', build: 2, flags: 0, ok: true }], 'noticed');
   same([port.log[from].bytes[7], unit.firmware.build], [0, 2], 'a ping first');
   same(Array.from(port.ram.slice(0x5D, 0x62)).slice(2), [40, 36, 48], 'untouched pans');
   ok(port.ram[0x5D] && port.ram[0x5E], `the pans the monitor works in: ${port.ram[0x5D]} ${port.ram[0x5E]}`);
@@ -776,7 +896,7 @@ async function demo() {
 tests['firmware: sound, keys, wheel and display'] = async () => {
   const unit = await demo();
   const sound = await unit.readSound();
-  same([unit.firmware, sound.program, sound.running], [{ version: '3.03', build: 3 }, 0, false], 'hello');
+  same([unit.firmware.version, unit.firmware.build, unit.features, sound.program, sound.running], ['3.03', 3, FULL, 0, false], 'hello');
   for (const p of P.paramsFor(0)) if (p.default !== null && p.addr) same(sound.values[p.id], p.default, p.id);
   same((await unit.readDisplay()).text, '--', 'idle');
   for (const [id, v] of [['cutoff', 100], ['osc2Semitones', 71], ['lfo1Speed', 99], ['delaySync', 72], ['fxMode', 127], ['bassRandom', 5]]) unit.set(id, v);
@@ -784,7 +904,7 @@ tests['firmware: sound, keys, wheel and display'] = async () => {
   const { values, note } = await unit.readSound();
   same([values.cutoff, values.osc2Semitones, values.lfo1Speed, values.delaySync, values.fxMode, values.bassRandom, note], [100, 71, 99, 72, 127, 5, 45], 'set');
   let d = await unit.readDisplay();
-  same([d.text, d.shows, d.note], ['45', 'idle', 45], 'the note');
+  same([d.text, d.shows, d.note], ['--', 'idle', null], 'notes do not show');
   unit.noteOff(45);
   await unit.pressKey('EQ LO');
   await sleep(60);
@@ -807,9 +927,14 @@ tests['firmware: sound, keys, wheel and display'] = async () => {
 
 tests['firmware: every drum control and pan, with the monitor busy'] = async () => {
   const unit = await demo();
-  for (const program of [2, 4, 1]) {
+  for (const program of [2, 4, 1, 3]) {
     ok(await unit.programChange(program), `program ${program}`);
-    const mine = P.paramsFor(program).filter((p) => p.kit);
+    if (program === 3) {
+      unit.set('drumBox', 127);
+      await sleep(60);
+    }
+    const mine = P.paramsFor(program, unit.kit).filter((p) => p.kit);
+    ok(mine.length > 10, `kit ${unit.kit}`);
     mine.forEach((p, i) => unit.set(p.id, 30 + i));
     const { values } = await unit.readSound();
     mine.forEach((p, i) => same(values[p.id], 30 + i, p.id));
@@ -903,6 +1028,35 @@ tests['firmware: setups'] = async () => {
   same((await unit.setups.list()).map((s) => s.ok), [false, false, false, false, false, false, true, false], 'the list');
   unit.set('cutoff', 90);
   same((await unit.setups.load(6)).values.cutoff, 33, 'the imported one');
+  // the kit is kept in it
+  unit.set('drumBox', 127);
+  same((await unit.setups.save(2)).values.drumBox, 127, 'saved with the 808');
+  unit.set('drumBox', 0);
+  same((await unit.setups.load(6)).kit, '606', 'the older one has the 606');
+  same((await unit.setups.load(2)).kit, '808s', 'and that one the 808');
+  unit.close();
+};
+
+tests['firmware: a program stored by the reference messages, and program 5'] = async () => {
+  const unit = await demo();
+  same([unit.stored, await unit.readStored()], [false, null], 'none at first');
+  for (let at = 0; at < V.stored.messages.length; at++) {
+    const f = unhex(V.stored.messages[at]);
+    await unit.request('poke', f, undefined, { timeout: 900 });
+  }
+  same((await unit.readStored()).name, 'MONO101', 'stored');
+  same(hex(await unit.peek(SPACE.EEPROM, stored.BASE, V.stored.data.length / 2)), V.stored.data, 'its bytes');
+  same([await unit.programChange(5), (await unit.readSound()).program], [true, 5], 'it runs');
+  const word = async (slot) => hex(await unit.peek(SPACE.DSP, 4 * slot, 4));
+  same([await word(0x14), await word(0x5C)], [V.stored.coefs['14'], V.stored.coefs['5c']], 'with its own values');
+  unit.set('cutoff', 127);
+  ok(await word(0x14) !== V.stored.coefs['14'], 'its cutoff follows');
+  same([unit.noteOn(36, 100, 'drum'), unit.kit], [false, null], 'no drums');
+  await unit.setups.save(4);
+  await unit.programChange(0);
+  const sound = await unit.setups.load(4);
+  same([sound.program, sound.values.cutoff, await word(0x14)], [5, 127, V.stored.coefs['14']], 'from a setup it comes as it is stored');
+  same((await unit.readSound()).overflow, 0, 'bytes lost');
   unit.close();
 };
 

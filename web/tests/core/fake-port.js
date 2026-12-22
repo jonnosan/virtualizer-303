@@ -8,9 +8,11 @@ import { SLOT_SIZE, parseSetup, setupFromRam } from '../../js/setup.js';
 const HEAD = [0xF0, 0x00, 0x20, 0x32];
 
 export class FakePort {
-  /** @param {{latency?: number, program?: number, build?: number}} [options] latency: ms from a request to its answer */
-  constructor({ latency = 1, program = 0, build = 3 } = {}) {
+  /** @param {{latency?: number, program?: number, build?: number, flags?: number}} [options] latency: ms from a request to its answer;
+   *  flags: the last byte of its answer to a ping, 0 as in the early builds */
+  constructor({ latency = 1, program = 0, build = 3, flags = 0 } = {}) {
     this.build = build;
+    this.flags = flags;
     /** RAM: the max 606's snare level and pan; the monitor's address; what build 2's monitor also writes to. */
     this.at = build === 2 ? { snare: 0x5A, address: 0x5A, pans: true } : { snare: 0x5B, address: 0x58, pans: false };
     this.name = 'Fake';
@@ -66,6 +68,7 @@ export class FakePort {
       if (this.ram[0x79] === 4 && (cc === 24 || cc === 71)) this.snare = Array.from(this.ram.slice(this.at.snare, this.at.snare + 2));
       return;
     }
+    if (cc === 119 && this.flags & 4) this.ram[0x0B] = this.ram[0x0B] & 0x7F | (v >= 64 ? 0x80 : 0);
     const p = paramByCC('303', cc);
     if (channel === this.ram[0x39] - 1 && p?.addr && p.fromRam(v) === v) this.ram[p.addr] = v;
   }
@@ -77,7 +80,7 @@ export class FakePort {
     const addr = (i) => a[i] | a[i + 1] << 7 | a[i + 2] << 14;
     const nibbles = (data) => Array.from(data).flatMap((x) => [x >> 4, x & 15]);
     let reply = [0x7F, op];
-    if (op === 0) reply = [0x40, 3, 3, this.build, 0];
+    if (op === 0) reply = [0x40, 3, 3, this.build, this.flags];
     if (op === 1) {
       const n = a[4];
       this.ram.set([addr(1) & 0xFF, addr(1) >> 8], this.at.address);

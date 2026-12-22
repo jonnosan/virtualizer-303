@@ -9,13 +9,14 @@
  *     unit.startPolling();
  *
  * What the traffic has to respect (fw303.asm): the unit answers a request before it looks at the next MIDI byte, and keeps 63
- * bytes meanwhile; a program change takes it 20 ms; in build 2 a peek or poke spoils some drum pans, which that build keeps in the
- * monitor's work bytes. Build 3 has them elsewhere. ping() tells which build it is.
+ * bytes meanwhile; a program change takes it 20 ms, to the stored program 5 up to 0.19 s; in build 2 a peek or poke spoils some drum pans, which that build keeps in the
+ * monitor's work bytes. Build 3 has them elsewhere. ping() tells which build it is, and what that build can do (`features`).
  * @module unit
  */
 import * as wire from './wire.js';
-import { LFO_TARGETS, PARAMS, PROGRAMS, TUNED_PANS, paramByCC, paramById, valuesFromRam } from './params.js';
-import { SETUP_LENGTH, SLOTS, SLOT_SIZE, parseSetup } from './setup.js';
+import { LFO_TARGETS, NO_FEATURES, PARAMS, PROGRAMS, TUNED_PANS, USER_PROGRAM, defaultOf, featuresOf, kitOf, paramByCC, paramById, valuesFromRam } from './params.js';
+import { SETUP_LENGTH, SLOTS, SLOT_SIZE, parseSetup, tooNew } from './setup.js';
+import * as stored from './stored.js';
 
 export const { SPACE } = wire;
 const { IRAM, EEPROM, DSP } = SPACE;
@@ -39,19 +40,27 @@ const LADDER_LEFT = 7;
 
 /** RAM addresses. */
 const R = Object.freeze({
-  SEQSP: 0x0A, SEQF: 0x0B, CLKAGE: 0x0D, UPTIME: 0x18, ACCT: 0x1E, FLAGS: 0x20, KEYNEW: 0x22, RXOVF: 0x35, CHAN: 0x39, DCH: 0x3A, PCMODE: 0x3B, CCMODE: 0x3C,
-  CURNOTE: 0x3D, UIMODE: 0x3F, DISP: 0x44, PAGE: 0x4C, JOB: 0x4D, JREQ: 0x4E, BEATT: 0x51, STEPL: 0x52, WHEEL: 0x54, EEVAL: 0x56, PROG: 0x79,
+  SEQSP: 0x0A, SEQF: 0x0B, CLKAGE: 0x0D, UPTIME: 0x18, ACCT: 0x1E, FLAGS: 0x20, KEYNEW: 0x22, UFLAGS: 0x23, RXOVF: 0x35, CHAN: 0x39, DCH: 0x3A, PCMODE: 0x3B, CCMODE: 0x3C,
+  CURNOTE: 0x3D, UIMODE: 0x3F, DISP: 0x44, PAGE: 0x4C, JOB: 0x4D, JREQ: 0x4E, BEATT: 0x51, STEPL: 0x52, LDIX: 0x53, WHEEL: 0x54, EEVAL: 0x56, PROG: 0x79,
   TRANS: 0xC7, LFO1: 0xD1, LFO2: 0xD8,
 });
+/** SEQF: the 808 is chosen for programs 1 and 3. UFLAGS: the EEPROM holds a good program 5. (Only in builds with these features.) */
+const SF_BOX = 0x80;
+const UF_STORED = 0x02;
+/** LDIX: the DSP has another program than the one PROG names. */
+const LD_FOREIGN = 0xFF;
 /** The bytes of an LFO: target << 4 | shape, ..., depth, ..., the value a drum decay is moved around. */
 const LFO = Object.freeze({ TARGET: 0, DEPTH: 2, BASE: 6 });
 /** EEPROM addresses. */
 const EE = Object.freeze({ CHAN: 0x3E8, PCMODE: 0x3EA, CCMODE: 0x3EB, DCH: 0x3F9 });
 
-const PAGE_RC = 22;
 /** Pages in the order of the unit (EDIT B goes through them). */
 export const PAGES = Object.freeze(['CU', 'rE', 'En', 'dE', 'AC', 'dt', 'Fb', 'dL', 'UA', 'SL', 'LE', 'dr', 'SU', 'SE', 'Sd', 'So', 'SF',
-  'Pr', 'bP', 'dP', 'dS', 'tE', 'rc', 'In', 'Fh', 'Ch', 'dC']);
+  'Pr', 'bP', 'dP', 'bo', 'dS', 'tE', 'rc', 'In', 'Fh', 'Ch', 'dC']);
+/** The same without the kit's page, for builds that cannot choose it. */
+export const EARLIER_PAGES = Object.freeze(PAGES.filter((p) => p !== 'bo'));
+/** @param {import('./params.js').Features} features */
+export const pagesOf = (features) => (features.box ? PAGES : EARLIER_PAGES);
 
 /** The RAM the sound lives in: [address, length] of the peeks that fetch it. */
 const SOUND_PEEKS = [[0x0A, 15], [0x20, 32], [0x79, 7], [0xC4, 8], [0xD1, 14]];
@@ -78,6 +87,11 @@ const DRUM_MS = 2.4;                    // what the unit needs at most for a dru
 const QUEUE_MS = 12;                    // how far messages may run ahead of the wire
 const RING = 40;                        // bytes sent behind a request; the unit keeps 63
 const PROGRAM_MS = 25;                  // the unit hears nothing for this long after a program change
+const USER_MS = 220;                    // the same for program 5, which comes from the slow EEPROM: 0.19 s at most
+const LOAD_TIMEOUT = 600;               // for requests that load a program: 0.22 s for a whole one from the EEPROM, 0.2 s for program 5
+const CHECK_TIMEOUT = 500;              // for a poke near program 5: the unit may check all of it first, 0.2 s
+/** Writes to this part of the EEPROM make the unit look at program 5 again. */
+const CHECKED = [0x100, stored.END];
 
 /** No answer, after every try. */
 export class TimeoutError extends Error {
@@ -132,15 +146,18 @@ const HALF = new Map([[0xFF, ' '], [0xE0, '1'], [0xA6, '-'], [0xA0, '-1']]);
  * @property {{left: boolean[], right: boolean[]}} ladders eight lights each, the bottom one first
  * @property {number | null} step the sequencer's step, 0-15; null: stopped, or no step played yet
  * @property {string} page the current page's label, on show or not
- * @property {'idle' | 'message' | 'page' | null} shows what has the display: nothing in particular (dashes, or the note that
- *   sounds), a short message, or a page; null: not known
- * @property {number | null} note the note whose number is on show, else null
+ * @property {'idle' | 'message' | 'page' | 'steps' | null} shows what has the display: nothing in particular (dashes, or in earlier
+ *   builds the note that sounds), a short message, a page, or the sequencer's steps going round (text is then ''); null: not known
+ * @property {number | null} note the note whose number is on show, else null (only earlier builds show it)
  */
+
+/** How many of a digit's segments a-f are lit. @param {Digit} d */
+const ringSegments = (d) => [0, 1, 2, 3, 4, 5].filter((bit) => d.segments >> bit & 1).length;
 
 /** The display from its RAM. @param {ArrayLike<number>} ram bytes 44-52 (the first 8 banks are enough to draw it)
  *  @param {number} [mode] byte 3F: who draws the display
- *  @returns {Display} */
-export function decodeDisplay(ram, mode) {
+ *  @param {ReadonlyArray<string>} [pages] see pagesOf() @returns {Display} */
+export function decodeDisplay(ram, mode, pages = PAGES) {
   const bank = (i) => ram[i] ?? 0xFF;
   const full = (byte, beat) => {
     const segments = ~byte & 0x7F;
@@ -153,15 +170,17 @@ export function decodeDisplay(ram, mode) {
   const lit = (b, bit) => !(bank(b) >> bit & 1);
   const ladder = (b) => Array.from({ length: 8 }, (_, bit) => lit(b, bit));
   const step = ram[R.STEPL - R.DISP] ?? 0xFF;
-  const text = (half.char.trim() + (WORDS.get(pair) ?? pair)).trim();
-  const shows = mode === undefined ? null : mode === 0 ? 'idle' : mode <= 2 ? 'message' : 'page';
+  // While nobody touches the panel a running sequencer goes round the digits' outer segments, one at a time; any character has more.
+  const steps = half.char === ' ' && ringSegments(digits[1]) + ringSegments(digits[2]) === 1;
+  const text = steps ? '' : (half.char.trim() + (WORDS.get(pair) ?? pair)).trim();
+  const shows = steps ? 'steps' : mode === undefined ? null : mode === 0 ? 'idle' : mode <= 2 ? 'message' : 'page';
   return {
     digits,
     text,
     leds: Object.fromEntries(Object.entries(LEDS).map(([key, [b, bit]]) => [key, lit(b, bit)])),
     ladders: { left: ladder(LADDER_LEFT), right: ladder(LADDER_RIGHT) },
     step: step < 16 ? step : null,
-    page: PAGES[ram[R.PAGE - R.DISP]] ?? '',
+    page: pages[ram[R.PAGE - R.DISP]] ?? '',
     shows,
     // (the version after power-on is "3." on the left digit, then "03")
     note: shows === 'idle' && digits[2].char !== ' ' && /^(0|[1-9]\d*)$/.test(text) ? Number(text) : null,
@@ -180,6 +199,8 @@ export function decodeDisplay(ram, mode) {
 /**
  * @typedef {object} Sound
  * @property {number} program
+ * @property {import('./params.js').Kit | null} kit the drum kit it plays
+ * @property {boolean} stored the unit holds a good program 5
  * @property {Record<string, number>} values the value of every control of params.js that is known, by id, as CC values. The
  *   drum controls that the unit cannot tell are what was sent from here since the program was loaded, else their defaults
  * @property {boolean} running the sequencer runs
@@ -193,15 +214,18 @@ export function decodeDisplay(ram, mode) {
 
 /**
  * Events, each with a detail:
- *   'connected'  {version, build}: connect() is done
+ *   'connected'  {version, build, flags}: connect() is done
  *   'link'       {ok}: the unit stopped answering, or answers again
- *   'replaced'   {version, build, ok}: after a silence something else answers; ok: firmware 3.03 too, of another build, and the page
+ *   'replaced'   {version, build, flags, ok}: after a silence something else answers; ok: firmware 3.03 too, of another build, and the page
  *                can go on with it
  *   'program'    {program}: another program runs, whoever chose it
  *   'restarted'  {}: the unit was switched off and on, or reset
  *   'control'    {id, channel, cc, value}: a control was sent from here
  *   'sound'      Sound: read, and something in it has changed
  *   'display'    Display: the same
+ *   'kit'        {kit}: programs 1 and 3 have the other kit
+ *   'stored'     {stored}: the unit has got a good program 5, or has none any more
+ *   'foreign'    {foreign}: a program from outside is in the DSP, or no more: somebody has chosen one of the unit's own
  *   'setups'     {slot}: a setup was written, erased or loaded from here
  *   'message'    {bytes}: something the unit sent that is not an answer
  *   'closed'     {}
@@ -227,12 +251,20 @@ export class Unit extends EventTarget {
     /** Silent since the last answer: whoever answers next may be another unit or have another chip. Until a ping has said who it is
      *  nothing else goes out. */
     this._lost = false;
-    /** @type {{version: string, build: number} | null} */
+    /** flags: see featuresOf(). @type {{version: string, build: number, flags: number} | null} */
     this.firmware = null;
+    /** What this build can do; nothing beyond the earliest until a ping has said so. */
+    this.features = NO_FEATURES;
     /** Its monitor spoils drum values. Until the unit has said its build: what is right for either. */
     this._spoils = true;
     /** The program that runs, as far as known. */
     this.program = 0;
+    /** The 808 is chosen for programs 1 and 3. */
+    this.box = false;
+    /** The unit holds a good program 5. */
+    this.stored = false;
+    /** The DSP has a program that came over MIDI, not one of the unit's own (only builds with program 5 tell). */
+    this.foreign = false;
     /** The settings as last read. */
     this.settings = { ch303: 1, drum: 10, programChange: true, controlChange: true };
     /** The drum controls sent since the program was loaded: CC -> value. @type {Map<number, number>} */
@@ -258,6 +290,11 @@ export class Unit extends EventTarget {
     this._wasLost = false;              // the unit has not answered for a while since then
     port.onmessage = (m) => this._receive(m);
     if ('onclose' in port) port.onclose = () => this.close();
+  }
+
+  /** The drum kit that plays. */
+  get kit() {
+    return kitOf(this.program, this.box, this.features);
   }
 
   _emit(type, detail = {}) {
@@ -449,14 +486,18 @@ export class Unit extends EventTarget {
     this.identified = who.major === FIRMWARE.major && who.minor === FIRMWARE.minor;
     if (!this.identified) this._drop(new UnidentifiedError('The unit runs another firmware'));
     this._spoils = who.build <= LAST_SPOILING_BUILD;
+    this.features = this.identified ? featuresOf(who.flags) : NO_FEATURES;
+    if (!this.features.box) this.box = false;
+    if (!this.features.user) this._setStored(false);
     if (this._lost) this._backAgain(who);
     return who;
   }
 
-  /** The first ping after a silence has been answered. @param {{version: string, build: number}} who */
-  _backAgain({ version, build }) {
+  /** The first ping after a silence has been answered. @param {{version: string, build: number, flags: number}} who */
+  _backAgain({ version, build, flags }) {
     this._lost = false;
-    const same = !this.firmware || (this.firmware.version === version && this.firmware.build === build);
+    const was = this.firmware;
+    const same = !was || (was.version === version && was.build === build && was.flags === flags);
     if (this.identified && same) this.releaseNotes();       // their note offs may not have gone out
     else {
       this._sounding.clear();
@@ -464,8 +505,8 @@ export class Unit extends EventTarget {
         this._drop(new UnidentifiedError('Another unit or another chip answers now'));
         this.restarted();
       }
-      this.firmware = { version, build };
-      this._emit('replaced', { version, build, ok: this.identified });
+      this.firmware = { version, build, flags };
+      this._emit('replaced', { version, build, flags, ok: this.identified });
     }
     this._run();
   }
@@ -496,12 +537,13 @@ export class Unit extends EventTarget {
    */
   async poke(space, addr, bytes, { verify = space === EEPROM, ...options } = {}) {
     const all = Array.from(bytes);
+    const checked = this.features.user && space === EEPROM && addr < CHECKED[1] && addr + all.length > CHECKED[0];
     if (space === DSP && (all.length % 4 || addr % 4)) throw new RangeError('The DSP takes whole words of four bytes');
     for (let at = 0; at < all.length; at += wire.MAX_POKE) {
       const part = all.slice(at, at + wire.MAX_POKE);
       const a = addr + at;
       const reply = await this.request('poke', wire.poke(space, a, part), (r) => r.space === space && r.addr === a,
-        { timeout: space === EEPROM ? this.eepromTimeout : this.timeout, ...options });
+        { timeout: checked ? Math.max(this.eepromTimeout, CHECK_TIMEOUT) : space === EEPROM ? this.eepromTimeout : this.timeout, ...options });
       if (verify && reply.sum !== wire.sum7(part)) throw new VerifyError(`Address ${a.toString(16)} did not take what was written`);
     }
     if (space === EEPROM && addr + all.length > EE.CHAN) await this.readSettings();
@@ -535,8 +577,9 @@ export class Unit extends EventTarget {
   /** Load the running program again, with the default 303 sound, drum controls and pans. Build 3 also puts the LFOs, the delay sync,
    *  the tempo and the patterns back to their defaults; build 2 leaves those. */
   async romload() {
-    await this.request('romload', wire.romload());
+    await this.request('romload', wire.romload(), undefined, { timeout: Math.max(this.timeout, LOAD_TIMEOUT) });
     this._changes++;
+    this._setBox(false);
     this.drumSent.clear();
   }
 
@@ -545,7 +588,7 @@ export class Unit extends EventTarget {
    * @param {number} words three bytes each @param {RequestOptions & {addr?: number}} [options] addr: where it starts
    * @returns {Promise<number>} the EEPROM address after it
    */
-  async eeload(words, { addr = 0, timeout = 300 + words, ...options } = {}) {
+  async eeload(words, { addr = 0, timeout = LOAD_TIMEOUT, ...options } = {}) {
     const reply = await this.request('eeload', wire.eeload(addr, words), (r) => r.addr === ((addr + 3 * words) & 0xFFFF),
       { timeout, ...options });
     return reply.addr;
@@ -555,7 +598,7 @@ export class Unit extends EventTarget {
 
   /** The value of a drum CC, as far as known here: sent, or the default. @param {number} number */
   _drumValue(number) {
-    return this.drumSent.get(number) ?? paramByCC('drum', number, this.program)?.default ?? 64;
+    return this.drumSent.get(number) ?? paramByCC('drum', number, this.kit)?.default ?? 64;
   }
 
   /**
@@ -624,10 +667,11 @@ export class Unit extends EventTarget {
   cc(number, value, part = '303') {
     if (this.blocked(part, 'cc')) return false;
     const v = Math.max(0, Math.min(127, Math.round(value)));
-    const p = paramByCC(part, number, this.program);
+    const p = paramByCC(part, number, this.kit);
     const messages = [Uint8Array.of(this._status(0xB0, part), number & 0x7F, v)];
     if (this._spoils && part === 'drum' && this.program === 4 && (number === 24 || number === 71)) messages.unshift(this._drumLevel());
     if (part === 'drum') this.drumSent.set(number, v);
+    else if (p?.id === 'drumBox') this._setBox(v >= 64);
     const once = !p || p.kind === 'action' || p.id === 'run';
     this._send(messages, once ? undefined : `${part} ${number}`);
     this._emit('control', { id: p?.id ?? null, channel: part, cc: number, value: v });
@@ -635,15 +679,16 @@ export class Unit extends EventTarget {
   }
 
   /**
-   * Run another program, 0-4. The drum controls go back to their defaults, the live input and FX mode off.
-   * @param {number} program @returns {Promise<boolean>} once the unit listens again; false: not sent, see blocked()
+   * Run another program, 0-5. The drum controls go back to their defaults, the live input and FX mode off.
+   * @param {number} program @returns {Promise<boolean>} once the unit listens again; false: not sent, see blocked(), or there is no
+   *   program 5 in the unit
    */
   async programChange(program) {
-    if (!PROGRAMS[program]) throw new RangeError(`program ${program}: 0-4`);
-    if (this.blocked('303', 'program')) return false;
+    if (!PROGRAMS[program]) throw new RangeError(`program ${program}: 0-5`);
+    if (this.blocked('303', 'program') || (program === USER_PROGRAM && !this.stored)) return false;
     await new Promise((resolve, reject) => {
       this._send([[this._status(0xC0, '303'), program]], undefined, () => {
-        if (program !== this.program) this._deafUntil = this._wireFree + PROGRAM_MS;
+        if (program !== this.program) this._deafUntil = this._wireFree + (program === USER_PROGRAM ? USER_MS : PROGRAM_MS);
         this._changes++;
         this._setProgram(program);
         resolve(undefined);
@@ -659,6 +704,24 @@ export class Unit extends EventTarget {
     this.program = program;
     this.drumSent.clear();
     this._emit('program', { program });
+  }
+
+  /** Another kit for programs 1 and 3. Where it plays its controls start from the middle. @param {boolean} box */
+  _setBox(box) {
+    if (!this.features.box || box === this.box) return;
+    const before = this.kit;
+    this.box = box;
+    this._changes++;
+    if (this.kit === before) return;
+    this.drumSent.clear();
+    this._emit('kit', { kit: this.kit });
+  }
+
+  /** @param {boolean} stored */
+  _setStored(stored) {
+    if (stored === this.stored) return;
+    this.stored = stored;
+    this._emit('stored', { stored });
   }
 
   /**
@@ -682,7 +745,7 @@ export class Unit extends EventTarget {
     const p = paramById(id);
     if (p.kind === 'program') return this.programChange(value);
     if (p.kind === 'setting') return this.setChannel(p.channel, value).then(() => true);
-    if (p.kit && !p.programs.includes(this.program)) return false;
+    if ((p.kit && p.kit !== this.kit) || (p.needs && !this.features[p.needs])) return false;
     return this.cc(/** @type {number} */ (p.cc), value, p.channel);
   }
 
@@ -729,7 +792,8 @@ export class Unit extends EventTarget {
   }
 
   /**
-   * Turn the wheel. With the display idle the first movement only shows the page. The program page wants half a second's rest first.
+   * Turn the wheel. With no page on show (dashes, the steps) the first movement only brings it. The program page wants half a second's rest
+   * first.
    * @param {number} steps up to 127 either way, clockwise positive
    * @param {{fast?: boolean}} [options] fast: like a real quick turn, a movement within 0.12 s of the one before counts four
    *   times; otherwise every step is one
@@ -743,8 +807,13 @@ export class Unit extends EventTarget {
 
   /** @param {RequestOptions} [options] @returns {Promise<Display>} */
   async readDisplay(options) {
-    const ram = await this.peek(IRAM, R.UIMODE, R.STEPL - R.UIMODE + 1, options);
-    const display = decodeDisplay(ram.subarray(R.DISP - R.UIMODE), ram[0]);
+    const ram = await this.peek(IRAM, R.UIMODE, R.LDIX - R.UIMODE + 1, options);
+    const foreign = this.features.user && ram[R.LDIX - R.UIMODE] === LD_FOREIGN;
+    if (foreign !== this.foreign) {
+      this.foreign = foreign;
+      this._emit('foreign', { foreign });
+    }
+    const display = decodeDisplay(ram.subarray(R.DISP - R.UIMODE), ram[0], pagesOf(this.features));
     this._changed('display', display);
     return display;
   }
@@ -764,19 +833,23 @@ export class Unit extends EventTarget {
     const at = (a) => ram.get(a);
     this._takeSettings([R.CHAN, R.DCH, R.PCMODE, R.CCMODE].map(at));
     if (this._hasRestarted(at(R.UPTIME), when)) this.restarted();
+    if (this.features.user) this._setStored(!!(at(R.UFLAGS) & UF_STORED));
     this._foundProgram(at(R.PROG));
-    const values = valuesFromRam(at, this.program);
+    this._setBox(!!(at(R.SEQF) & SF_BOX));
+    const { kit } = this;
+    const values = valuesFromRam(at, kit);
+    if (!this.features.box) delete values.drumBox;
     // An LFO leaves a decay at its base when it stops: remember it for then.
     for (const [id, base] of this._lfoBases(at)) {
       this.drumSent.set(/** @type {number} */ (paramById(id).cc), base);
       values[id] = base;
     }
     for (const p of PARAMS) {
-      if (p.kit && p.programs.includes(this.program) && !(p.id in values)) values[p.id] = this._drumValue(/** @type {number} */ (p.cc));
+      if (p.kit && p.kit === kit && !(p.id in values)) values[p.id] = this._drumValue(/** @type {number} */ (p.cc));
     }
     /** @type {Sound} */
     const sound = {
-      program: this.program, values, running: !!(at(R.SEQF) & 1), clock: at(R.CLKAGE) < CLOCK_MS ? 'midi' : 'internal',
+      program: this.program, kit, stored: this.stored, values, running: !!(at(R.SEQF) & 1), clock: at(R.CLKAGE) < CLOCK_MS ? 'midi' : 'internal',
       note: at(R.FLAGS) & 2 ? at(R.CURNOTE) : null,
       transpose: at(R.TRANS), settings: this.settings, overflow: at(R.RXOVF),
     };
@@ -794,7 +867,7 @@ export class Unit extends EventTarget {
     const out = [];
     for (const lfo of [R.LFO1, R.LFO2]) {
       const target = LFO_TARGETS[at(lfo + LFO.TARGET) >> 4];
-      const p = target?.channel === 'drum' && at(lfo + LFO.DEPTH) ? paramByCC('drum', target.cc, this.program) : undefined;
+      const p = target?.channel === 'drum' && at(lfo + LFO.DEPTH) ? paramByCC('drum', target.cc, this.kit) : undefined;
       if (p) out.push([p.id, at(lfo + LFO.BASE)]);
     }
     return out;
@@ -807,13 +880,22 @@ export class Unit extends EventTarget {
     this._emit(type, detail);
   }
 
+  /** What is stored as program 5, by its head: a good one's name and size. @param {RequestOptions} [options]
+   *  @returns {Promise<{name: string, instructions: number, coefs: number, bytes: number} | null>} null: none */
+  async readStored(options) {
+    if (!this.features.user) return null;
+    const flags = await this.peek(IRAM, R.UFLAGS, 1, options);
+    this._setStored(!!(flags[0] & UF_STORED));
+    return this.stored ? stored.head(await this.peek(EEPROM, stored.BASE, stored.HEAD, options)) : null;
+  }
+
   // ---- the connection ------------------------------------------------------------------------------------------------------------
 
   /** Say hello, and read the settings and the sound. @returns {Promise<Sound>} rejects with a TimeoutError if nobody answers */
   async connect() {
-    const { version, build } = await this.ping();
+    const { version, build, flags } = await this.ping();
     if (!this.identified) throw new UnidentifiedError(`Version ${version} is not firmware 3.03`);
-    this.firmware = { version, build };
+    this.firmware = { version, build, flags };
     const sound = await this.readSound();
     this._emit('connected', this.firmware);
     return sound;
@@ -976,6 +1058,8 @@ export class Setups {
     const at = Setups.check(slot);
     const setup = parseSetup(bytes);
     if (bytes.length !== SETUP_LENGTH || !setup.ok) throw new Error('This is not a setup of this firmware, or it is damaged');
+    const why = tooNew(setup, this.unit.features);
+    if (why) throw new Error(`This unit cannot use the setup. ${why}`);
     return this._alone(async () => {
       await this._idle();
       await this.unit.poke(EEPROM, at, [0]);
@@ -992,7 +1076,7 @@ export class Setups {
   async _look(slot) {
     const page = (await this.unit.peek(IRAM, R.PAGE, 1))[0];
     const value = (await this.unit.peek(IRAM, R.EEVAL, 1))[0];
-    if (page === PAGE_RC && (value & 7) === slot) await this.unit.poke(IRAM, R.EEVAL, [value & 7]);
+    if (pagesOf(this.unit.features)[page] === 'rc' && (value & 7) === slot) await this.unit.poke(IRAM, R.EEVAL, [value & 7]);
     this.unit._emit('setups', { slot });
   }
 }

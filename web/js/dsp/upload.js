@@ -3,7 +3,7 @@
  * Runs a DSP program on a unit with firmware 3.03, and puts the unit back as it was.
  *
  * Build 2 can load a program only from its EEPROM, where the 8 setups live. (Build 3 also takes one straight over SysEx, which is not
- * used here: this way works with both.) So an upload borrows that space:
+ * used here: this way works with every build.) So an upload borrows that space, and with it part of the stored program 5:
  *
  *   back up the EEPROM -> keep the backup in the browser -> write the program, read it back -> load it into the DSP ->
  *   starting values -> write the backup over it again, read it back -> drop the kept backup
@@ -17,11 +17,13 @@
  *
  * `unit` is a Unit of js/unit.js; used are peek(space, addr, n), poke(space, addr, bytes), eeload(words), romload() and
  * programChange(n), plus noteOn / noteOff for playing; readSound() and readSettings() are called when it has them, so that it
- * follows the changes made here. Do not save or load setups while an upload runs.
+ * follows the changes made here. To store a program as the unit's program 5 see store.js. Do not save or load setups while an upload runs.
  */
 import { PROGRAM_WORDS, disassembleWord, toBytes } from './asm.js';
 import { bytesWord, wordBytes } from './coef.js';
 import { EEPROM, RAM } from './firmware.js';
+import { BASE as STORED } from '../stored.js';
+import { USER_PROGRAM } from '../params.js';
 import { freeLock, takeLock } from './locks.js';
 import { compilePackage, controlWord, noteWrites } from './package.js';
 import * as wire from '../wire.js';
@@ -29,7 +31,7 @@ import * as wire from '../wire.js';
 const SPACE = { IRAM: 0, CODE: 1, EEPROM: 2, DSP: 3 };
 const ID_ADDR = 0x30;
 const ID_TEXT = 'DSP1000P fw 3.03';
-/** Time the unit needs to read a program from its EEPROM: about 190 ms, so the usual limit is too short. */
+/** Time the unit needs to read a program from its EEPROM: up to 220 ms, so the usual limit is too short. */
 const EELOAD_TIMEOUT = 1500;
 
 /** Keys of the browser storage. */
@@ -42,7 +44,7 @@ export const INSTALL_WARNING = 'The program will be stored in the unit and start
 
 /**
  * @typedef {'bad-program'|'wrong-firmware'|'pending-backup'|'no-storage'|'verify'|'no-answer'|'cancelled'|'needs-confirm'|'bad-backup'|'link'|
- *   'other-tab'|'other-unit'|'kept-backup'} UploadCode
+ *   'other-tab'|'other-unit'|'kept-backup'|'old-build'|'installed'} UploadCode
  */
 export class UploadError extends Error {
   /**
@@ -84,7 +86,7 @@ export class UploadError extends Error {
  */
 
 /** @param {Options} [o] @returns {Store} */
-function storeOf(o) {
+export function storeOf(o) {
   try {
     const s = o?.storage ?? globalThis.localStorage;
     if (s) {
@@ -107,7 +109,7 @@ function checksum(b) {
 /** @param {any} r @returns {Backup} */
 function validBackup(r) {
   if (r?.v !== 1 || typeof r.bytes !== 'string' || !/^([0-9a-f]{2})+$/.test(r.bytes) || r.bytes.length !== 2 * EEPROM.PROGRAM_BYTES
-    || !(Number.isInteger(r.marker) && r.marker >= 0 && r.marker < 256) || !(Number.isInteger(r.prog) && r.prog >= 0 && r.prog < 5)
+    || !(Number.isInteger(r.marker) && r.marker >= 0 && r.marker < 256) || !(Number.isInteger(r.prog) && r.prog >= 0 && r.prog <= USER_PROGRAM)
     || checksum(fromHex(r.bytes)) !== r.sum
     || (r.image !== undefined && !(typeof r.image === 'string' && r.image.length === r.bytes.length && /^[0-9a-f]+$/.test(r.image)))) {
     throw new UploadError('bad-backup', 'The backup of the setups is damaged or is not one of this page.');
@@ -140,7 +142,7 @@ const lockName = (/** @type {Options|undefined} */ o) => `virtualizer-303.dsp.${
  * Run a job while no other tab runs one: they share the kept backups.
  * @template T @param {Options|undefined} o @param {() => Promise<T>} job @returns {Promise<T>}
  */
-async function exclusive(o, job) {
+export async function exclusive(o, job) {
   if (o?.lock === '') return job();
   const release = await takeLock(lockName(o));
   if (!release) throw new UploadError('other-tab', 'Another tab of this page is working with the setups of a unit. Wait until it is done.');
@@ -188,7 +190,7 @@ export function backupFromText(text) {
 }
 
 /** @param {any} unit @param {number} addr @param {number} n @returns {Promise<Uint8Array>} */
-async function readEeprom(unit, addr, n) {
+export async function readEeprom(unit, addr, n) {
   // The answers carry no checksum: two equal readings count.
   let last = await unit.peek(SPACE.EEPROM, addr, n);
   for (let i = 0; i < 4; i++) {
@@ -205,7 +207,7 @@ async function readEeprom(unit, addr, n) {
  * @param {(done: number, total: number) => void} step
  * @param {AbortSignal} [signal]
  */
-async function writeEeprom(unit, addr, want, step, signal) {
+export async function writeEeprom(unit, addr, want, step, signal) {
   // One reading is enough here: it counts only when it equals what is wanted.
   let have = await unit.peek(SPACE.EEPROM, addr, want.length);
   for (let round = 0; round < 3; round++) {
@@ -213,6 +215,14 @@ async function writeEeprom(unit, addr, want, step, signal) {
     const groups = [];
     for (let i = 0; i < want.length; i += 4) if (toHex(have.slice(i, i + 4)) !== toHex(want.slice(i, i + 4))) groups.push(i);
     if (!groups.length) return;
+    // While the head of a stored program 5 is there, the unit checks all of the program after every write near it, 0.15 s each: so a
+    // head that is there goes first, and one that comes goes last.
+    const head = groups.indexOf(STORED - addr);
+    if (head >= 0) {
+      const [i] = groups.splice(head, 1);
+      if (have[i] === 0x50 && have[i + 1] === 0x35) groups.unshift(i);
+      else groups.push(i);
+    }
     for (const [n, i] of groups.entries()) {
       if (signal?.aborted) throw new UploadError('cancelled', 'Cancelled.');
       step(n, groups.length);
@@ -225,7 +235,7 @@ async function writeEeprom(unit, addr, want, step, signal) {
 }
 
 /** @param {any} unit */
-async function checkFirmware(unit) {
+export async function checkFirmware(unit) {
   const id = String.fromCharCode(...await unit.peek(SPACE.CODE, ID_ADDR, ID_TEXT.length));
   if (id !== ID_TEXT) throw new UploadError('wrong-firmware', 'This unit does not run firmware 3.03: programs can be sent only to that one.');
 }
@@ -241,8 +251,8 @@ const setRam = (unit, addr, v) => unit.poke(SPACE.IRAM, addr, Uint8Array.of(v));
  */
 function programBefore(now, store) {
   const noted = load(store, KEYS.running)?.prog;
-  if (now > 0 && now < 5) return now;
-  return Number.isInteger(noted) && noted >= 0 && noted < 5 ? noted : 0;
+  if (now > 0 && now <= USER_PROGRAM) return now;
+  return Number.isInteger(noted) && noted >= 0 && noted <= USER_PROGRAM ? noted : 0;
 }
 
 /** Write one coefficient of the running program. @param {any} unit @param {number} slot @param {number} word */
@@ -473,16 +483,17 @@ async function mend(unit, progress, o) {
 
 /**
  * Load the firmware's own program again. The panel's sound is kept when the unit can take a Program Change (MIDI channel not
- * off); otherwise the program starts with the power-on values.
- * @param {any} unit @param {Options & {prog?: number}} [o]  prog: 0-4; default: the one that ran before the upload
+ * off); otherwise the program starts with the power-on values. Program 5 comes as it is stored.
+ * @param {any} unit @param {Options & {prog?: number}} [o]  prog: 0-5; default: the one that ran before the upload
  * @returns {Promise<{prog: number, soundKept: boolean}>}
  */
 export async function returnToFirmware(unit, o = {}) {
   const store = storeOf(o);
   await checkFirmware(unit);
   const now = await ram(unit, RAM.PROG);
-  const prog = o.prog ?? programBefore(now, store);
-  if (!(Number.isInteger(prog) && prog >= 0 && prog < 5)) throw new RangeError(`program ${prog}`);
+  let prog = o.prog ?? programBefore(now, store);
+  if (!(Number.isInteger(prog) && prog >= 0 && prog <= USER_PROGRAM)) throw new RangeError(`program ${prog}`);
+  if (prog === USER_PROGRAM && !unit.stored) prog = 0;      // it has been taken away since
   const channel = await ram(unit, RAM.CHAN);
   let soundKept = false;
   if (channel >= 1 && channel <= 16) {

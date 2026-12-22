@@ -17,11 +17,12 @@ import { HOST_SLOT, ST0_BOARD, ST1_USUAL } from './firmware.js';
  * @property {number} instructions   up to and including `idle`
  * @property {number[]} reads        coefficient slots the program reads (without the host-read slot): only these can be set
  * @property {number[]} states       those of them that the program also writes itself
+ * @property {number[]} sure         those that a build with program 5 finds when it looks for what the program reads (surelyRead)
  * @property {number[]} dummies      those it reads and does nothing with: only there because the firmware writes them
  */
 
 const WORD = { idle: encodeWord('idle'), lacc: encodeWord('lacc c(ff)'), lcaa: encodeWord('lcaa'), lpc: encodeWord('lpc c*') };
-const BRANCHES = new Set(['b %i', 'bgz %i', 'blz %i', 'bnz %i', 'bv %i', 'lbrk %i', 'bioz %i']);
+export const BRANCHES = new Set(['b %i', 'bgz %i', 'blz %i', 'bnz %i', 'bv %i', 'lbrk %i', 'bioz %i']);
 /** Names MAME gives no meaning, but which the firmware's programs use. */
 const PROVEN = new Set(['bioz %i', 'zmac']);
 /** Instruction slots one access of the delay memory takes (measured on a unit). */
@@ -33,6 +34,33 @@ export const ENDING_HELP = `A program must end with these five instructions, or 
     lcaa
     lpc c*
     end: idle`;
+
+/**
+ * The slots that the firmware counts as read when it looks through a program (fw303.asm rm_word): c(xx), and c* after an lcak, up to the
+ * first branch. It leaves out its writes to every other one.
+ * @param {number[]} prog instructions @returns {Set<number>}
+ */
+export function surelyRead(prog) {
+  /** @type {Set<number>} */
+  const out = new Set();
+  /** @type {number|null} */
+  let ca = null;
+  for (const w of prog) {
+    const x = decodeWord(w);
+    const names = x?.ops.map((o) => o.text) ?? [];
+    if (!x || names.some((n) => n === 'idle' || n === 'lcac %i' || (BRANCHES.has(n) && n !== 'lbrk %i'))) break;
+    if (names[0] === 'lcak %i') ca = x.imm || null;
+    else if (names[0] === 'rptk %i') ca = null;                 // what it repeats may move the pointer many times
+    else if (x.c) {
+      const read = names.some((n) => n.includes('%c') && n !== 'sacc %c' && n !== 'smhc %c');
+      const slot = x.c.direct ?? ca;
+      if (read && slot !== null && slot !== HOST_SLOT) out.add(slot);
+      if (x.c.inc) ca = read && ca !== null ? (ca + 1) & 0xFF || null : null;
+      if (names.includes('lcaa')) ca = null;
+    }
+  }
+  return out;
+}
 
 /**
  * @param {ArrayLike<number>} words  st0, st1, instructions
@@ -89,7 +117,7 @@ export function checkProgram(words, lines = []) {
   /** A plain `lacc c(xx)` with another value going into A right after it, or the ending. @param {number} i */
   const isDummy = (i) => {
     if (decodeWord(prog[i])?.ops.map((o) => o.text).join() !== 'lacc %c') return false;
-    return i + 1 === body || /^lac[cd] /.test(decodeWord(prog[i + 1])?.ops[0].text ?? '');
+    return i + 1 === body || /^lac[cd] /.test(decodeWord(prog[i + 1])?.ops[0]?.text ?? '');
   };
   prog.forEach((w, i) => {
     const x = decodeWord(w);
@@ -152,6 +180,6 @@ export function checkProgram(words, lines = []) {
   if (!errors.length && !reads.size) say(warnings, 'no-slots', 'the program reads no coefficient: nothing can control it');
 
   const sorted = (/** @type {Iterable<number>} */ s) => [...s].sort((a, b) => a - b);
-  return { errors, warnings, instructions: prog.length, reads: sorted(reads), states: sorted([...reads].filter((k) => stores.has(k))),
+  return { errors, warnings, instructions: prog.length, reads: sorted(reads), sure: sorted(surelyRead(prog)), states: sorted([...reads].filter((k) => stores.has(k))),
     dummies: sorted([...reads].filter((k) => !used.has(k) && !stores.has(k))) };
 }

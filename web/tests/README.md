@@ -21,7 +21,7 @@ firmware's tests. After a change to the firmware write it again (about 90 second
     python tests/core/make_vectors.py
 
 The firmware is taken from the folder above this app; `--fw` names another one. `test_core.py` then shows what in `js/params.js`, `js/setup.js` or
-`js/unit.js` no longer agrees.
+`js/unit.js` no longer agrees, and whether the demo unit runs the same image.
 
 `data/dsp.json` holds what the firmware's own Python assembler makes of its DSP programs. Write it again with
 `python tests/make_dsp_golden.py`. `test_dsp.py` also plays three of the example programs of `assets/programs/` in the firmware's DSP
@@ -29,7 +29,10 @@ simulator (`../tests/tms57002sim.py`); without it, it says that it skips them.
 
 `data/demo-board.json` and `data/demo-sound.json` hold what the firmware's image does on the Python emulators of the firmware's tests, which
 the demo unit must match write for write and sample for sample. `python tests/make_demo_golden.py board` (half a minute) and `sound` (some
-minutes) write them again from `assets/firmware-3.03-plain.bin`.
+minutes) write them again from `assets/firmware-3.03-plain.bin`. They include a program stored as number 5.
+
+`data/firmware-3.03-b3-early.bin` is an early build 3, whose ping ends in 0. `test_app.py` gives it to the demo unit in one test, to see that the
+page still works with it and offers nothing that it lacks. Do not replace it with a newer image.
 
 On GitHub (`CI` is set) `run.py` gives a file that fails a second try, because many tests run against the clock. The sound goes to
 no device (`--disable-audio-output`).

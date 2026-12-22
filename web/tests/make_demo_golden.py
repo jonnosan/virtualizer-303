@@ -10,7 +10,7 @@ EEPROM.
 
 sound: the firmware on that emulator driving a TMS57002 simulator: a module with a class Sim(words) whose run_sample() plays
 one sample (attributes c, d, prog, macc, mr, mw, aacc, sfmo, aovm, xbusy, xrd, so); default: DIR/tests/tms57002sim.py. For
-each of the five programs, checksums of every 256 samples; then random programs built from all the instructions, to reach the
+each of the five programs, and for one stored as program 5, checksums of every 256 samples; then random programs built from all the instructions, to reach the
 corners (saturation, odd addressing) that music does not.
 
 The browser tests read only the .json files. Needs Python 3.10+; nothing here talks to a device.
@@ -43,10 +43,18 @@ def load(path: pathlib.Path, name: str):
     return mod
 
 
-def fresh_eeprom() -> bytes:
+def fresh_eeprom(stored: bytes = b'') -> bytes:
     e = bytearray([0xFF]) * 1024
     e[0x3E8:0x3EC] = bytes([1, 0, 3, 3])
+    e[0x180:0x180 + len(stored)] = stored
     return bytes(e)
+
+
+def stored_program(fw: pathlib.Path) -> bytes:
+    """A real program for number 5, by the firmware's own tests/user_program.py."""
+    m = json.loads((fw / 'tests/mono101.json').read_text(encoding='utf-8'))
+    coefs = {int(k, 16): int(v, 16) for k, v in m['presets']['bass'].items()}
+    return load(fw / 'tests/user_program.py', 'user_program').build('MONO101', [int(w, 16) for w in m['program'][2:]], coefs)
 
 
 def frame(op: int, args=b'') -> bytes:
@@ -67,7 +75,7 @@ def poke(space, a, data):
 
 
 # ---- board -------------------------------------------------------------------------------------------------------------
-def board_script() -> list[list]:
+def board_script(stored: bytes) -> list[list]:
     """Steps: ['midi', hex, ms] (send, then run), ['press', code, ms, ms after], ['wheel', steps], ['power']."""
     r = random.Random(303)
     s: list[list] = []
@@ -146,8 +154,39 @@ def board_script() -> list[list]:
     s.append(['midi', poke(2, 0x3E8, [0]).hex(), 60])                   # MIDI off, the monitor still answers
     midi([0x90, 50, 100], 60)
     midi(frame(0), 40)
+    midi(poke(2, 0x3E8, [1]), 60)
     s.append(['power'])
     midi(b'', 700)
+    # the 808 beside the 303; then the digits when nobody touches the panel, and the page of the kit
+    midi([0xC0, 1, 0xB0, 119, 127], 200)
+    for num in range(20, 32):
+        midi([0xB9, num, r.randrange(128), 0x99, r.choice([36, 38, 42, 46]), 100], 30)
+    s.append(['press', 0x12, 120, 1000])
+    midi([0xB0, 104, 127], 12500)
+    s.append(['wheel', 1])
+    midi([0xB0, 104, 0, 0xB0, 119, 0], 900)
+    # program 5: none, a store that breaks off, a good one, notes and controllers, a setup with it, a power cycle, taken away again
+    midi([0xC0, 5], 100)
+    midi(poke(2, 0x180, [0]), 40)
+    for n in range(0, 40, 4):
+        midi(poke(2, 0x184 + n, stored[4 + n:8 + n]), 40)
+    midi(poke(2, 0x180, stored[:4]), 300)
+    midi([0xC0, 5], 300)
+    for n in range(4, len(stored), 4):
+        midi(poke(2, 0x180 + n, stored[n:n + 4]), 300 if n + 4 >= len(stored) else 40)
+    midi(peek(0, 0x23, 1), 40)
+    midi([0xC0, 5], 300)
+    for num in [*range(70, 96), *range(102, 104), *range(105, 117)]:
+        midi([0xB0, num, r.randrange(128), 0x90, r.randrange(24, 60), r.randrange(1, 128)], 12)
+    midi(peek(3, 0x40, 64), 100)
+    midi([0xB0, 117, 0], 800)
+    s.append(['power'])
+    midi(b'', 900)
+    midi(peek(0, 0x79, 1), 40)
+    midi(poke(2, 0x180, [0]), 60)
+    s.append(['power'])
+    midi(b'', 900)
+    midi(peek(0, 0x79, 1), 40)
     return s
 
 
@@ -174,11 +213,11 @@ class Log:
         self.dsp = self.disp = self.ndsp = self.ndisp = 0
 
 
-def make_board(emu) -> None:
+def make_board(emu, stored: bytes) -> None:
     log = Log(emu)
     b = log.Board(IMAGE, fresh_eeprom())
     out, total, t0 = [], 0, time.time()
-    script = board_script()
+    script = board_script(stored)
     for n, step in enumerate(script):
         log.reset()
         if step[0] == 'midi':
@@ -247,7 +286,7 @@ def sound_script(program: int) -> list[list]:
               [420, bytes([0x80, 45, 0, 0x90, 28, 120]).hex()], [600, bytes([0xB0, 76, 1, 0xB0, 70, 20]).hex()]]
     if program == 0:
         s += [[20, bytes([0xB0, 89, 0, 0xB0, 92, 110, 0xB0, 95, 90]).hex()]]
-    if program:
+    if 1 <= program <= 4:
         notes = [36, 38, 39, 42, 46, 56, 41, 45, 48, 75, 37, 43, 49, 51]
         s += [[10 + 45 * i, bytes([0x99, n, r.choice([70, 127])]).hex()] for i, n in enumerate(notes)]
         s += [[300, bytes([0xB9, 20, 127, 0xB9, 24, 127, 0xB9, 28, 127]).hex()],
@@ -286,27 +325,28 @@ def random_program(r: random.Random) -> list[int]:
     return out
 
 
-def make_sound(emu, sim) -> None:
+def make_sound(emu, sim, stored: bytes) -> None:
     chip_class = make_chip(sim)
     programs = []
-    for program in range(5):
+    for program in range(6):
         chip = chip_class()
-        b = emu.Board(IMAGE, fresh_eeprom())
+        b = emu.Board(IMAGE, fresh_eeprom(stored))
         dsp = b.dsp
-        set_, command = dsp._set, dsp.command
+        write, command = dsp.write, dsp.command
 
-        def poke_(a, w, set_=set_, chip=chip):
-            set_(a, w)
-            chip.poke(a, w)
+        def write_(a, w, write=write, dsp=dsp, chip=chip):
+            write(a, w)
+            assert not dsp.stuck and not dsp.spoiled, (hex(a), dsp.stuck, dsp.spoiled)
+            chip.poke(a, dsp.coef[a])
 
         def command_(v, command=command, dsp=dsp, chip=chip):
             if dsp.cmd == 0x66:
                 chip.load(dsp.prog)
             command(v)
-        dsp._set, dsp.command = poke_, command_
+        dsp.write, dsp.command = write_, command_
         b.run_ms(400)
         b.midi_in(bytes([0xC0, program]))
-        b.run_ms(200)
+        b.run_ms(400)
         script, crcs, peak, origin, t0 = sound_script(program), [], 0, b.cycles, time.time()
         todo = list(script)
         buf = bytearray()
@@ -353,7 +393,7 @@ def make_sound(emu, sim) -> None:
         fuzz.append({'words': ''.join(f'{w:06x}' for w in words).rstrip('0'), 'c': ''.join(f'{v:08x}' for v in coefs),
                      'in': inputs, 'crc': zlib.crc32(state)})
     print(f'{len(fuzz)} random programs ({refused} left out: M past 2^53)')
-    (DATA / 'demo-sound.json').write_text(json.dumps({'programs': programs, 'random': fuzz}, separators=(',', ':')) + '\n',
+    (DATA / 'demo-sound.json').write_text(json.dumps({'stored': stored.hex(), 'programs': programs, 'random': fuzz}, separators=(',', ':')) + '\n',
                                           newline='\n')
 
 
@@ -366,9 +406,9 @@ def main() -> None:
     DATA.mkdir(exist_ok=True)
     emu = load(a.fw / 'tests/emu51.py', 'emu51')
     if a.what == 'board':
-        make_board(emu)
+        make_board(emu, stored_program(a.fw))
     else:
-        make_sound(emu, load(a.sim or a.fw / 'tests/tms57002sim.py', 'dspsim'))
+        make_sound(emu, load(a.sim or a.fw / 'tests/tms57002sim.py', 'dspsim'), stored_program(a.fw))
 
 
 if __name__ == '__main__':

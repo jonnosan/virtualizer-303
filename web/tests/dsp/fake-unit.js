@@ -7,12 +7,18 @@
  */
 import { fromBytes } from '../../js/dsp/asm.js';
 import { checkProgram } from '../../js/dsp/check.js';
+import { featuresOf } from '../../js/params.js';
+import * as stored from '../../js/stored.js';
 
 /** The start of the ID string of builds 2 and 3, and the build. */
 const ID = 'DSP1000P fw 3.03 b';
 
 export class FakeUnit {
-  constructor(build = 3) {
+  /** @param {number} [build] @param {number} [flags] the last byte of its answer to a ping: 1 and it has program 5 */
+  constructor(build = 3, flags = 0) {
+    this.features = featuresOf(flags);
+    /** How often it had to check a whole program 5: each time it stands still for a while. */
+    this.checks = 0;
     this.ee = Uint8Array.from({ length: 1024 }, (_, i) => (i * 37 + (i >> 5)) & 0xFF);
     this.ee[0x3E8] = 1; this.ee[0x3EA] = 3; this.ee[0x3EB] = 3; this.ee[0x3F8] = 0xFF;
     this.ram = new Uint8Array(256);
@@ -70,6 +76,7 @@ export class FakeUnit {
       this.ee.set(bytes, addr);
       this.eeWritten += bytes.length;
       if (this.pokes++ === this.garbleAt) this.ee[addr] ^= 0x10;
+      if (this.features.user && addr < stored.END && stored.head(this.ee.slice(stored.BASE, stored.BASE + stored.HEAD))) this.checks++;
     } else if (space === 3) {
       if (addr & 3 || bytes.length !== 4) throw new Error('refused');
       const slot = addr >> 2;
@@ -77,6 +84,16 @@ export class FakeUnit {
       if (this.held?.slot === slot) this.held = null;                                           // it reads back
       if (this.dsp.states.has(slot)) throw new Error('the unit read back something else');       // a strict Unit
     } else throw new Error('refused');
+  }
+
+  /** The unit's own verdict on what lies in the place of program 5. */
+  get stored() {
+    return this.features.user && stored.parse(this.ee.slice(stored.BASE, stored.END)) !== null;
+  }
+
+  async readStored() {
+    this.use('stored');
+    return this.stored ? stored.head(this.ee.slice(stored.BASE, stored.END)) : null;
   }
 
   /** @param {number} words */

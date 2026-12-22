@@ -5,7 +5,8 @@
 
 /** @typedef {{note: number, name: string, accent: boolean, slide: boolean} | null} BassStep null: a rest. A slide goes into the
  *  next step's note. */
-/** @typedef {{kick: boolean, snare: boolean, closed: boolean, open: boolean}} DrumStep */
+/** @typedef {{kick: boolean, snare: boolean, closed: boolean, open: boolean, clap: boolean}} DrumStep clap: only the max 606 plays it,
+ *  and only in builds that have it there */
 
 const NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 
@@ -40,10 +41,10 @@ export const BASS_PATTERNS = Object.freeze([
   'A1 - - - A1! - - - C2 - - - G1~ A1 E2! -',
 ].map(parseBass));
 
-/** A drum step from its mask: bit 0 kick, 1 snare, 2 closed hat, 3 open hat. @param {number} m @returns {DrumStep} */
-const drumStep = (m) => ({ kick: !!(m & 1), snare: !!(m & 2), closed: !!(m & 4), open: !!(m & 8) });
+/** A drum step from its mask: bit 0 kick, 1 snare, 2 closed hat, 3 open hat, 4 clap. @param {number} m @returns {DrumStep} */
+const drumStep = (m) => ({ kick: !!(m & 1), snare: !!(m & 2), closed: !!(m & 4), open: !!(m & 8), clap: !!(m & 16) });
 
-/** Four rows of 16: kick, snare, closed hat, open hat. @param {string[]} rows */
+/** Rows of 16: kick, snare, closed hat, open hat, and the clap where there is one. @param {string[]} rows */
 const parseDrums = (rows) =>
   Array.from({ length: 16 }, (_, i) => drumStep(rows.reduce((m, r, bit) => m | (r[i] === 'x' ? 1 << bit : 0), 0)));
 
@@ -51,9 +52,9 @@ const parseDrums = (rows) =>
  *  @type {ReadonlyArray<DrumStep[]>} */
 export const DRUM_PATTERNS = Object.freeze([
   ['x...x...x...x...', '....x.......x...', 'x.x.x.x.x.x.x.x.', '......x.......x.'],
-  ['x...x...x...x...', '....x.......x...', 'xx.xxx.xxx.xxx.x', '..x...x...x...x.'],
+  ['x...x...x...x...', '....x.......x...', 'xx.xxx.xxx.xxx.x', '..x...x...x...x.', '....x.......x...'],
   ['x.....x.x.......', '....x.......x...', 'x.x.x.x.x.x.x.x.', '................'],
-  ['x...x...x...x...', '................', '..x...x...x...x.', '................'],
+  ['x...x...x...x...', '................', '..x...x...x...x.', '................', '....x.......x...'],
   ['x.........x.....', '....x.......x..x', 'x.xxx.xxx.xxx.xx', '................'],
   ['x..x..x...x..x..', '....x.......x...', 'xxxxxxxxxxxxxx.x', '..............x.'],
   ['x.x.......xx....', '....x.......x...', 'x.x.x.x.x.x.x.x.', '................'],
@@ -97,7 +98,7 @@ export function randomDrums(n) {
     const kick = step === 0 || (step % 4 === 0 ? (k & 3) !== 0 : (k & 7) === 0);
     const snare = step % 8 === 4 ? (sn & 7) !== 0 : (sn & 15) === 0;
     const open = step % 4 === 2 && (h & 0x18) === 0;
-    return { kick, snare, closed: !open && (h & 7) < 5, open };
+    return { kick, snare, closed: !open && (h & 7) < 5, open, clap: false };
   });
 }
 
@@ -107,13 +108,17 @@ export const VOICES = Object.freeze({
   mt: 'Mid tom', ht: 'High tom', claves: 'Claves', rim: 'Rim shot', cymbal: 'Cymbal',
 });
 
-/** Per kit: the note(s) of every voice, the usual one first. @type {Readonly<Record<string, Record<string, number[]>>>} */
+const SMALL = { kick: [36], snare: [38], closed: [42], open: [46] };
+const MAX = { ...SMALL, lt: [41, 43], ht: [48], cymbal: [49, 51] };
+/** Per kit (KITS in params.js): the note(s) of every voice, the usual one first. @type {Readonly<Record<string, Record<string, number[]>>>} */
 export const DRUM_NOTES = Object.freeze({
-  606: { kick: [36], snare: [38], closed: [42], open: [46] },
+  606: SMALL,
+  '808s': SMALL,
   808: { kick: [36], snare: [38], clap: [39], closed: [42], open: [46], cowbell: [56], lt: [41], mt: [45], ht: [48],
     claves: [75], rim: [37] },
-  max606: { kick: [36], snare: [38], closed: [42], open: [46], lt: [41, 43], ht: [48], cymbal: [49, 51] },
+  max606: { ...MAX, clap: [39] },
+  max606c: MAX,
 });
 
 /** Velocity at and above which the 303 plays an accent, and the max 606 an accented hit. The other kits ignore velocity. */
-export const ACCENT_VELOCITY = Object.freeze({ 303: 100, max606: 112 });
+export const ACCENT_VELOCITY = Object.freeze({ 303: 100, max606: 112, max606c: 112 });

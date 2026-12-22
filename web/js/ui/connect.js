@@ -1,6 +1,5 @@
 /** The bar at the top, the screen to connect from, and the notices under the bar. @module ui/connect */
 import * as midi from '../webmidi.js';
-import { PROGRAMS } from '../params.js';
 import * as upload from '../dsp/upload.js';
 import { App } from './app.js';
 import { LINKS } from './links.js';
@@ -44,8 +43,8 @@ export function buildBar(app, host) {
     for (const e of [info, quiet, leave]) e.hidden = !on;
     sound.hidden = !on || !app.demo;
     if (!on) return;
-    say(about, `Firmware ${unit.firmware?.version} build ${unit.firmware?.build}`);
-    say(program, app.lab ? `DSP lab: ${app.lab.name}` : `Program ${app.program}: ${PROGRAMS[app.program].name}`);
+    say(about, `Firmware ${unit.firmware?.version} build ${unit.firmware?.build}${unit.firmware?.build === 3 && !unit.features.calm ? ', an early one' : ''}`);
+    say(program, app.lab ? `DSP lab: ${app.lab.name}` : `Program ${app.program}: ${app.programName(app.program)}`);
     program.classList.toggle('lab', !!app.lab);
     if (document.activeElement !== ch303.select) ch303.select.value = String(unit.settings.ch303);
     if (document.activeElement !== chDrum.select) chDrum.select.value = String(unit.settings.drum);

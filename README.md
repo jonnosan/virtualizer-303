@@ -40,10 +40,11 @@ sequences in the host program come out the same: [SOURCE.md](SOURCE.md#what-foll
 ## Web editor
 
 **<https://vp303.jamtronix.com>** shows every control of the firmware on one page: the sound, the drum kits, the sequencer, the LFOs, the
-setups (also as files), a live copy of the front panel, and a lab for DSP programs of your own.
+setups (also as files), a live copy of the front panel, and a lab for DSP programs of your own, which can also store one in the unit.
 
 - **With the unit** it needs Chrome or Edge on a computer, and a MIDI interface connected in both directions: the page reads the
-  unit over MIDI. Allow the page to use MIDI devices when the browser asks. It is made for builds 2 and 3.
+  unit over MIDI. Allow the page to use MIDI devices when the browser asks. It is made for builds 2 and 3, the early
+  ones included, and offers what the unit's build has.
 - **Without the unit** press "Start the demo unit": it runs this firmware on an emulated unit in the browser, with sound. It has no
   live input and hears no other MIDI device.
 - There is nothing to install, and the page sends nothing anywhere: it talks to your unit and keeps its data in your browser.

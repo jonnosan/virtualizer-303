@@ -651,7 +651,7 @@ With op 02 of the [SysEx monitor](#sysex-monitor), space 2, up to 4 bytes a mess
 4. Program Change 5. (If program 5 was running, it goes on with the old one until then.)
 
 If the transfer breaks off, there is no program 5 until you send it again. Writing `00` to 0x180 removes one. To read what
-is stored, use op 01. `tests/user_program.py` makes the bytes and the messages, and is short enough to copy into a web page.
+is stored, use op 01. The DSP lab of the [web editor](#the-web-editor) does all this. `tests/user_program.py` makes the bytes and the messages, and is short enough to copy into a web page.
 
 ### A worked example
 

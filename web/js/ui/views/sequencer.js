@@ -1,5 +1,5 @@
 /** Sequencer: transport, the patterns as 16 steps, where it is. @module ui/views/sequencer */
-import { BASS_PATTERNS, DRUM_PATTERNS, PROGRAMS, noteName, paramById, randomBass } from '../../params.js';
+import { BASS_PATTERNS, DRUM_PATTERNS, KITS, PROGRAMS, noteName, paramById, randomBass } from '../../params.js';
 import { choices, control } from '../controls.js';
 import { Keyboard } from '../keyboard.js';
 import { badge } from '../status.js';
@@ -10,7 +10,7 @@ import { keysHint } from './play.js';
 /** The lowest and highest note of any pattern: E1 and C3. */
 const LOW = 28;
 const HIGH = 48;
-const VOICES = [['open', 'Open hat'], ['closed', 'Closed hat'], ['snare', 'Snare'], ['kick', 'Kick']];
+const VOICES = [['open', 'Open hat'], ['closed', 'Closed hat'], ['clap', 'Clap'], ['snare', 'Snare'], ['kick', 'Kick']];
 /** The key that plays a pattern as written: A1. */
 const ROOT = 33;
 
@@ -34,10 +34,10 @@ function roll(steps, w, row, beats = true) {
     beats && [4, 8, 12].map((i) => s('path', { d: `M${i * w} 0V${height}`, class: 'beat-line' })), parts);
 }
 
-/** A drum pattern, small. @param {import('../../params.js').DrumStep[]} steps */
+/** A drum pattern, small. The claps can be hidden: only one kit plays them. @param {import('../../params.js').DrumStep[]} steps */
 function dots(steps) {
   return s('svg', { viewBox: '0 0 96 26', class: 'roll', 'aria-hidden': 'true', preserveAspectRatio: 'none' },
-    steps.flatMap((step, i) => VOICES.map(([v], r) => (step[v] ? s('rect', { x: i * 6 + 1, y: r * 6.5 + 1, width: 4, height: 4.5, rx: 1, class: 'note' }) : null))));
+    steps.flatMap((step, i) => VOICES.map(([v], r) => (step[v] ? s('rect', { x: i * 6 + 1, y: r * 5.2 + 0.5, width: 4, height: 4, rx: 1, class: v === 'clap' ? 'note clap' : 'note' }) : null))));
 }
 
 /** A pattern in words. @param {import('../../params.js').BassStep[]} steps */
@@ -110,7 +110,8 @@ export function build(app, scope) {
       const silent = !paramById(random).programs.includes(app.program);
       pick.show(n ? -1 : app.value(builtIn));
       if (document.activeElement !== number) number.value = n ? String(n) : '';
-      say(now, n ? `random #${n}` : `built-in ${app.value(builtIn)}`);
+      const kit = part === 'drum' && app.features.box && (app.kit === '606' || app.kit === '808s') ? `, ${KITS[app.kit]}` : '';
+      say(now, (n ? `random #${n}` : `built-in ${app.value(builtIn)}`) + kit);
       say(why, !reason ? '' : silent ? `Silent here. ${reason}` : `It cannot be changed from here. ${reason}`);
       el.classList.toggle('off', silent);
       for (const b of all) b.disabled = !!reason;
@@ -151,15 +152,17 @@ export function build(app, scope) {
   scope.watch(() => {
     const steps = drumSteps(app);
     const accents = app.program === 4;
-    const key = JSON.stringify([steps, accents]);
+    const rows = VOICES.filter(([v]) => v !== 'clap' || app.kit === 'max606');
+    const key = JSON.stringify([steps, accents, rows.length]);
     if (key === drumShown) return;
     drumShown = key;
-    drumGrid.setAttribute('aria-label', VOICES.map(([v, name]) => `${name}: ${steps.map((x, i) => (x[v] ? i + 1 : 0)).filter(Boolean).join(' ') || 'none'}`).join('. '));
-    fill(drumGrid, VOICES.map(([v, name]) => [h('span', { class: 'drum-name' }, name), steps.map((x, i) =>
+    drumGrid.setAttribute('aria-label', rows.map(([v, name]) => `${name}: ${steps.map((x, i) => (x[v] ? i + 1 : 0)).filter(Boolean).join(' ') || 'none'}`).join('. '));
+    fill(drumGrid, rows.map(([v, name]) => [h('span', { class: 'drum-name' }, name), steps.map((x, i) =>
       h('div', { class: `hit-cell${x[v] ? ' on' : ''}${accents && i % 4 === 0 ? ' loud' : ''}${i % 4 ? '' : ' beat'}`, 'data-step': i }))]));
     mark();
   });
   const drums = section({ title: 'Drums', builtIn: 'drumPattern', random: 'drumRandom', thumbs: DRUM_PATTERNS.map(dots), grid: drumGrid, noun: 'Drum', part: 'drum' });
+  scope.watch(() => drums.classList.toggle('no-clap', app.kit !== 'max606'));
 
   const keyboard = new Keyboard({ noteOn: (n, v) => app.noteOn(n, v), noteOff: (n) => app.noteOff(n), hint: () => keysHint(app) });
   scope.watch(() => keyboard.update());

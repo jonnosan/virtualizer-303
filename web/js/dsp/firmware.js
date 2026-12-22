@@ -5,9 +5,11 @@
  * The uploader sets the firmware's program number to 0 (the full 303 voice). The firmware then goes on writing that voice's
  * coefficient slots on notes, controllers, sequencer steps and LFO ticks, whatever program is really running. On the chip a
  * write lands when the running program reads the slot. A write to a slot that it never reads is held, and spoils the next one: that
- * is stored with the held data (measured on a real unit). So a program must read every slot of LIVE_SLOTS, and those of
- * POWER_ON_SLOTS too if it is to start at power-on. It chooses what it responds to by what it does with them.
- * (With another program number the firmware would hold back most writes, and in the two drum programs the notes too.)
+ * is stored with the held data (measured on a real unit).
+ *
+ * Builds with `features.user` (params.js) look through the program as it is loaded and leave out what it does not read. Earlier ones write
+ * everything: for those a program must read every slot of LIVE_SLOTS, and those of POWER_ON_SLOTS too if it is to start at power-on.
+ * (With program number 1 to 4 the firmware would go by what that program of its own reads.)
  */
 
 /** RAM addresses the uploader uses (the firmware's memory map). SEQSP bit 7 is the FX mode,
@@ -82,7 +84,7 @@ export const LIVE_SLOTS = Object.keys(LIVE).map(Number).sort((a, b) => a - b);
 
 /**
  * What the firmware writes once after a start with the program in its EEPROM (marker 0xA3): the 303 voice's constants, then the
- * power-on panel values. Every other slot is 0. A program sees these instead of its own starting values.
+ * power-on panel values. Every other slot is 0. (In builds without features.calm c(4f), the second oscillator's level, is 0 too.) A program sees these instead of its own starting values.
  * @type {Map<number, number>}
  */
 export const POWER_ON = new Map(`
@@ -90,7 +92,7 @@ export const POWER_ON = new Map(`
 20 32000000  21 3c000000  22 46000000  23 3c000000  24 46000000  25 28000000  27 3c000000  28 64000000  29 6e000000
 2a 32000000  2b 08000000  2c 7f000000  2d 28000000  2e 69000000  2f 5f000000  31 0002a804  32 0001c011  33 2850a143
 37 7fffffff  38 028c42b1  3a 015baaf6  3b 005743d2  3f 3264c993  40 3ffe4eb1  41 2c91a9a8  42 0e5e79cd  43 050fbd79
-45 7fffffff  46 7ffc8143  48 0000153c  49 24489122  4c 7fffffff  4d 04000000  4e 7fffffff  52 7fffffff
+45 7fffffff  46 7ffc8143  48 0000153c  49 24489122  4c 7fffffff  4d 04000000  4e 7fffffff  4f 1a000000  52 7fffffff
 `.trim().split(/\s{2,}|\n/).map((x) => { const [k, v] = x.split(' '); return [parseInt(k, 16), parseInt(v, 16)]; }));
 
 /** Every slot the firmware writes at that start, most of them with 0: all that its own 303 voice reads, c(0a) c(0b) c(10)-c(4f) c(51)-c(54). */

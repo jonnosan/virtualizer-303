@@ -292,9 +292,10 @@ def test_drums(page):
     assert track.get_attribute('aria-valuenow') == '52'
     page.click('text=Reset the kit')
     until(page, "virtualizer.value('808.kick.level') === 64")
-    # the max 606: its bus, and its accent zone
+    # the max 606: its accent zone, its clap and its bus
     program(page, 4)
-    page.wait_for_selector('[data-param="max606.kit.compression"]')
+    page.wait_for_selector('[data-param="max606.clap.level"]')
+    assert not page.locator('[data-param$="kit.compression"], [data-param$="kit.release"]').count()
     pad = page.locator('.pad[data-voice=kick]')
     sent(page)
     pad.click(position={'x': 20, 'y': 10})
@@ -304,6 +305,20 @@ def test_drums(page):
     drag(page, knob(page, 'max606.kit.drive'), 0, -40)
     page.wait_for_timeout(500)
     assert page.evaluate("virtualizer.sound.values['max606.kit.drive']") > 64
+    sent(page)
+    page.click('.pad[data-voice=clap]', position={'x': 20, 'y': 10})
+    page.wait_for_timeout(100)
+    assert [m[2] for m in sent(page) if m[1] == 0x99] == [39]
+    for (id_, cc) in (('clap.level', 57), ('clap.decay', 59)):
+        drag(page, knob(page, f'max606.{id_}'), 0, 30)
+        page.wait_for_timeout(300)
+        assert [m for m in sent(page) if m[1] == 0xB9][-1][2] == cc
+    pan = knob(page, 'max606.clap.pan')
+    assert pan.get_attribute('aria-valuenow') == '76'
+    pan.focus()
+    page.keyboard.press('Home')
+    page.wait_for_timeout(200)
+    assert sent(page)[-1][1:] == [0xB9, 77, 0]
     program(page, 3)
     page.wait_for_selector('.pads[class~="606"]')
     assert 'mono' in text(page, '.stereo')
@@ -437,8 +452,8 @@ def test_lab(page):
     # slots that the firmware writes and nobody reads: named, and added
     head, rest = good.split('# ---- slots the firmware writes')
     area.fill(head + '# ---- the ending' + rest.split('# ---- the ending')[1])
-    page.wait_for_selector('.findings .warning >> text=c(1f)')
-    page.locator('text=Add the reads').first.click()
+    page.wait_for_selector('.findings .left-out >> text=c(1f)')     # this build leaves such writes out: no warning
+    assert not page.locator('.findings .warning').count()
     page.locator('text=Add the reads').first.click()
     until(page, "!document.querySelector('.findings li')")
     area.fill(good)
@@ -469,6 +484,14 @@ def test_lab(page):
     page.wait_for_timeout(100)
     assert ram(page, 0x3D) == 36
     page.keyboard.up('a')
+    # somebody chooses program 0 from another device: the page notices, although the number was 0 before
+    if page.evaluate('virtualizer.features.user'):
+        page.evaluate('virtualizer.unit.port.send([0xC0, 0])')
+        until(page, '!virtualizer.lab')
+        page.wait_for_selector('.lab-running >> text=The unit runs its own program')
+        page.click('text=Upload and run')
+        yes(page, 'Upload and run')
+        page.wait_for_selector('.lab-running .piano', timeout=120000)
     page.click('.lab-side >> text=Back to the 303')
     until(page, '!virtualizer.lab && !virtualizer.busy', 20)
     assert page.evaluate('virtualizer.unit.program') == 0
@@ -632,11 +655,12 @@ def test_power_cycle(page):
     page.wait_for_selector('[data-slot="0"].used')
     assert page.evaluate("virtualizer.value('808.kick.level')") == 110
     page.evaluate("() => { window.captions = {}; virtualizer.addEventListener('display', () => { window.captions[document.querySelector('.caption').textContent] = 1; }); }")
-    page.wait_for_timeout(1500)                         # past the message of the save
     page.click('text=Switch the demo unit off and on')
+    until(page, "document.querySelector('.caption').textContent.startsWith('Starting')")
+    page.evaluate('() => { window.captions = {}; }')
     page.wait_for_timeout(2500)
     assert page.evaluate("[virtualizer.program, virtualizer.value('808.kick.level')]") == [2, 64]
-    assert page.evaluate('Object.keys(captions).filter((c) => /Page|Note/.test(c) && !c.startsWith("Idle"))') == [], 'the version is no page and no note'
+    assert page.evaluate('Object.keys(captions).filter((c) => /Page|Note/.test(c) && !c.startsWith("Idle"))') == [], ('the version is no page and no note', page.evaluate('Object.keys(captions)'))
 
 
 def test_blocked_channels(page):
@@ -670,24 +694,297 @@ def test_blocked_channels(page):
 
 
 def test_caption(page):
+    """The display: dashes until somebody touches the panel, then the last value for good, and the steps while nobody does."""
     start_demo(page)
     until(page, "document.querySelector('.caption').textContent.startsWith('Idle')")
     page.keyboard.down('a')
-    until(page, "document.querySelector('.caption').textContent === 'Note 36 (C2)'")
+    page.wait_for_timeout(300)
+    assert caption(page).startswith('Idle'), caption(page)      # it shows no notes
     page.keyboard.up('a')
-    until(page, "document.querySelector('.caption').textContent.startsWith('Idle')")
     page.click('[data-key=EFFECT]')
     until(page, "document.querySelector('.caption').textContent.startsWith('Random pattern')")
-    program(page, 1)
+    until(page, "document.querySelector('.caption').textContent.startsWith('Page CU')")
     page.wait_for_timeout(2500)
+    assert caption(page).startswith('Page CU') and page.evaluate('virtualizer.display.text') == '50', caption(page)
+    program(page, 1)
     page.evaluate('virtualizer.toggleRun()')
     until(page, 'virtualizer.sound.running')
-    page.wait_for_timeout(1500)
-    page.evaluate("""() => { window.captions = {}; window.digits = {}; virtualizer.addEventListener('display', (e) => {
-      window.captions[document.querySelector('.caption').textContent] = 1; window.digits[e.detail.text] = 1; }); }""")
+    page.evaluate("""() => { window.rings = new Set(); virtualizer.addEventListener('display', (e) => { const d = e.detail;
+      if (d.shows === 'steps') window.rings.add(d.digits[1].segments << 7 | d.digits[2].segments); }); }""")
+    until(page, "document.querySelector('.caption').textContent.startsWith('The steps')", 15)
     page.wait_for_timeout(2500)
-    captions, digits = page.evaluate('[Object.keys(captions), Object.keys(digits)]')
-    assert len(digits) > 2 and len(captions) == 1 and captions[0].startswith('The sequencer plays'), (captions, digits)
+    rings = page.evaluate('[...rings]')
+    assert len({x & 0b01111110111111 for x in rings}) == 8, rings    # one outer segment at a time, eight places
+    assert any(x & 0b10000000000000 for x in rings) and any(x & 0b1000000 for x in rings), 'the bars of OUT L and OUT R'
+    assert text(page, '.caption').startswith('The steps')
+    page.locator('.wheel').focus()
+    page.keyboard.press('ArrowUp')
+    until(page, "document.querySelector('.caption').textContent.startsWith('Page CU')")
+    page.wait_for_timeout(300)
+    assert ram(page, 0x24) == 50, 'the first movement only brings the page back'
+    return f'{len(rings)} pictures'
+
+
+def test_kit_choice(page):
+    """Programs 1 and 3: 606 or 808, in the drums view, at the panel and in setups; old setups have the 606."""
+    start_demo(page)
+    program(page, 1)
+    tab(page, 'drums')
+    page.wait_for_selector('.pads[class~="606"]')
+    page.evaluate("virtualizer.set('606.kick.level', 100)")
+    until(page, "virtualizer.sound.values['606.kick.level'] === 100")
+    record(page)
+    page.click('[data-param=drumBox] >> text=808')
+    page.wait_for_selector('.pads[class~="808s"]')
+    until(page, "virtualizer.sound.kit === '808s'")
+    assert [0xB0, 119, 64] in [m[1:] for m in sent(page)] and ram(page, 0x0B) & 0x80
+    assert knob(page, '808s.kick.level').get_attribute('aria-valuenow') == '64', 'the controls start from the middle again'
+    assert '170 ms' in text(page, '[data-param="808s.kick.decay"]')
+    page.click('.pad[data-voice=open]')
+    drag(page, knob(page, '808s.kick.tune'), 0, -300)
+    page.wait_for_timeout(300)
+    assert [m[1:] for m in sent(page)][-1] == [0xB9, 21, 121]
+    tab(page, 'play')
+    assert page.inner_text('[data-program="1"]').count('808') == 2 and '808' in text(page, '.bar-program')
+    # on its page at the panel
+    for _ in range(30):
+        if page.evaluate("virtualizer.display.page") == 'bo':
+            break
+        page.click('[data-key="EDIT B"]')
+        page.wait_for_timeout(200)
+    until(page, "document.querySelector('.caption').textContent === 'Page bo: Kit of programs 1 and 3'")
+    page.wait_for_timeout(1000)
+    assert page.evaluate('virtualizer.display.text') == '1'
+    page.locator('.wheel').focus()
+    page.keyboard.press('ArrowDown')
+    until(page, "virtualizer.kit === '606' && virtualizer.value('drumBox') === 0")
+    page.keyboard.press('ArrowUp')
+    until(page, "virtualizer.kit === '808s'")
+    # a setup keeps it; a file from before there was a choice has the 606
+    tab(page, 'setups')
+    page.wait_for_selector('.slot-empty')
+    page.click('[data-slot="1"] >> text=Save here')
+    page.wait_for_selector('[data-slot="1"].used >> text=808 kit')
+    page.wait_for_selector('[data-slot="1"] button:not([disabled])')
+    one = save_file(page, lambda: page.click('[data-slot="1"] >> text=Download'))
+    old = json.loads(one.read_text())
+    data = bytearray.fromhex(old['bytes'])
+    assert data[30] & 0x80, data.hex()                              # byte 30, bit 7
+    data[30] &= 0x7F
+    total = 0x5A
+    for b in data[1:-1]:
+        total = ((total << 1 | total >> 7) + b) & 0xFF
+    data[-1] = total
+    old['bytes'] = data.hex()
+    path = one.with_name('old.json')
+    path.write_text(json.dumps(old))
+    page.set_input_files('[data-slot="2"] input[type=file]', path)
+    page.wait_for_selector('[data-slot="2"].used >> text=606 kit')
+    page.wait_for_selector('[data-slot="2"] button:not([disabled])')
+    page.click('[data-slot="2"] >> text=Load')
+    until(page, "virtualizer.kit === '606'")
+    page.wait_for_selector('[data-slot="1"] button:not([disabled])')
+    page.click('[data-slot="1"] >> text=Load')
+    until(page, "virtualizer.kit === '808s'")
+
+
+def test_clap_in_the_sequencer(page):
+    start_demo(page)
+    program(page, 4)
+    tab(page, 'sequencer')
+    page.click('.pattern.drum [data-pattern="1"]')
+    until(page, "document.querySelector('.steps.drum').ariaLabel.includes('Clap: 5 13')")
+    assert page.locator('.pattern.drum .thumb >> nth=1 >> .clap').first.is_visible()
+    program(page, 2)                                                # the 808 has a clap, but no pattern plays it
+    until(page, "!document.querySelector('.steps.drum').ariaLabel.includes('Clap')")
+    assert not page.locator('.pattern.drum .thumb >> nth=1 >> .clap').first.is_visible()
+    # the pads light up with the pattern
+    program(page, 4)
+    page.click('.go')
+    tab(page, 'drums')
+    page.wait_for_selector('.pad.hit[data-voice=clap]')
+
+
+def store(page, button='Store and start'):
+    page.click('.lab-side >> text=Store in the unit')
+    page.wait_for_selector('dialog >> text=preset data that the original firmware keeps')
+    yes(page, button)
+
+
+def test_store(page):
+    """A program of one's own as program 5: stored, read back, chosen, named, kept through power-off and in setups, taken away."""
+    start_demo(page)
+    five = page.locator('[data-program="5"]')
+    assert five.is_disabled() and 'None stored' in five.inner_text()
+    page.evaluate('virtualizer.setProgram(5)')
+    until(page, "document.querySelector('#toast').textContent.includes('no program of your own')")
+    page.evaluate('virtualizer.unit.setups.save(6)')
+    before = eeprom(page)[:0x180]
+    tab(page, 'lab')
+    saw_synth(page)
+    side = page.inner_text('.lab-side')
+    assert 'None is stored' in side and 'takes 299 of 616 bytes, without the 50 reads' in side, side
+    assert page.input_value('[aria-label="Name in the unit"]') == 'SAW SYNT'
+    page.fill('[aria-label="Name in the unit"]', 'Saw!')
+    store(page)
+    start = time.time()
+    page.wait_for_selector('dialog >> text=Writing the program', timeout=20000)
+    page.wait_for_selector('dialog >> text=Reading it back', timeout=60000)
+    until(page, "document.querySelector('#toast').textContent.includes('is stored and runs as program 5')", 30)
+    took = time.time() - start
+    until(page, 'virtualizer.program === 5')
+    assert ram(page, 0x79) == 5 and ram(page, 0x23) & 2 and eeprom(page)[:0x180] == before
+    assert text(page, '.bar-program') == 'Program 5: Saw!'
+    page.wait_for_selector('.lab-side >> text=/Stored: Saw!, .* It runs now/')
+    # it plays, and the controls reach it
+    tab(page, 'play')
+    assert five.is_enabled() and 'Saw!' in five.inner_text() and five.get_attribute('aria-checked') == 'true'
+    assert 'Your own program plays' in text(page, '.piano-hint')
+    cutoff = 'virtualizer.unit.peek(3, 0x14 * 4, 4).then((b) => [...b].join())'
+    old = page.evaluate(cutoff)
+    page.evaluate('() => { window.peak = 0; virtualizer.demo.addEventListener("level", (e) => { window.peak = Math.max(window.peak, e.detail.left); }); }')
+    page.keyboard.down('a')
+    until(page, 'window.peak > 0.02')
+    page.keyboard.up('a')
+    drag(page, knob(page, 'cutoff'), 0, -50)
+    page.wait_for_timeout(500)
+    assert page.evaluate(cutoff) != old
+    page.wait_for_timeout(300)
+    assert 'Program 5 has no drums' in (tab(page, 'drums') or page.inner_text('#views'))
+    # after a change to another program and back it is as stored; a setup names it
+    program(page, 2)
+    page.evaluate('virtualizer.setProgram(5)')
+    until(page, 'virtualizer.program === 5')
+    page.wait_for_timeout(300)
+    assert page.evaluate(cutoff) == old
+    tab(page, 'setups')
+    page.wait_for_selector('[data-slot="0"] button:not([disabled])')
+    page.click('[data-slot="0"] >> text=Save here')
+    page.wait_for_selector('[data-slot="0"] >> text=5: Saw!, as it is stored')
+    page.click('text=Switch the demo unit off and on')
+    page.wait_for_timeout(2500)
+    until(page, 'virtualizer.program === 5')
+    assert text(page, '.bar-program') == 'Program 5: Saw!'
+    # over it with another one, the controls as they stand; then the first one's bytes are gone
+    tab(page, 'lab')
+    page.click('.lab-side >> text=Open the stored one')
+    until(page, "document.querySelector('.lab-name').value === 'Saw!'")
+    until(page, "!document.querySelector('.findings .error')")
+    page.select_option('[aria-label="Example programs"]', 'template.json')
+    until(page, "!['Saw!', 'Untitled'].includes(document.querySelector('.lab-name').value)")
+    store(page)
+    until(page, "document.querySelector('#toast').textContent.includes('TEMPLATE') || document.querySelector('#toast').textContent.includes('is stored and runs')", 60)
+    until(page, 'virtualizer.program === 5 && virtualizer.user.name !== "Saw!"')
+    page.click('.lab-side >> text=Remove it')
+    yes(page, 'Remove')
+    until(page, 'virtualizer.user === null && !virtualizer.unit.stored && !virtualizer.busy')
+    assert 'None is stored' in page.inner_text('.lab-side')
+    tab(page, 'setups')
+    page.wait_for_selector('[data-slot="0"] >> text=none is stored, so program 0 comes instead')
+    return f'{took:.0f} s'
+
+
+def test_store_what_the_knobs_say(page):
+    """A program that runs from the lab is stored with its controls as they stand."""
+    start_demo(page)
+    tab(page, 'lab')
+    saw_synth(page)
+    page.click('text=Upload and run')
+    yes(page, 'Upload and run')
+    page.wait_for_selector('.lab-running .piano', timeout=120000)
+    word = 'virtualizer.unit.peek(3, 0x14 * 4, 4).then((b) => [...b].join())'
+    old = page.evaluate(word)
+    drag(page, knob(page, 'cutoff', 'control'), 0, -50)
+    page.wait_for_timeout(400)
+    want = page.evaluate(word)
+    page.click('.lab-side >> text=Store in the unit')
+    page.wait_for_selector('dialog >> text=stored as they stand now')
+    yes(page, 'Store and start')
+    until(page, "document.querySelector('#toast').textContent.includes('is stored and runs as program 5')", 60)
+    until(page, 'virtualizer.program === 5 && !virtualizer.lab')
+    assert page.evaluate(word) == want != old
+
+
+def test_store_breaks_off(page):
+    """A store that is cancelled, or whose line breaks: the program before it comes back, or there is none and the page says so."""
+    start_demo(page)
+    tab(page, 'lab')
+    saw_synth(page)
+    store(page)
+    until(page, "document.querySelector('#toast').textContent.includes('is stored and runs as program 5')", 60)
+    before = page.evaluate('virtualizer.unit.peek(2, 0x180, 616).then((b) => [...b])')
+    page.select_option('[aria-label="Example programs"]', 'template.json')
+    until(page, "document.querySelector('.lab-name').value !== 'Saw synth'")
+    store(page)
+    page.wait_for_selector('dialog >> text=Writing the program', timeout=20000)
+    page.click('dialog >> text=Cancel')
+    until(page, "document.querySelector('#toast').textContent.includes('The program that was stored before is back')", 60)
+    until(page, '!virtualizer.busy')
+    assert page.evaluate('virtualizer.unit.peek(2, 0x180, 616).then((b) => [...b])') == before and page.evaluate('virtualizer.user.name') == 'SAW SYNT'
+    lose(page, 12)
+    store(page)
+    until(page, "document.querySelector('#toast').textContent.includes('no program 5 now')", 60)
+    until(page, 'virtualizer.user === null && !virtualizer.busy')
+    page.evaluate('() => { window.lost = false; }')
+    assert ram(page, 0x23) & 2 == 0
+
+
+EARLY = ROOT / 'tests/data/firmware-3.03-b3-early.bin'
+
+
+def test_early_build(page):
+    """An early build 3, whose answer to a ping ends in 0: nothing is offered that it does not have, and what it has works."""
+    page.context.route('**/firmware-3.03-plain.bin', lambda route: route.fulfill(body=EARLY.read_bytes(), content_type='application/octet-stream'))
+    start_demo(page)
+    assert page.evaluate('[virtualizer.unit.firmware.flags, virtualizer.features.calm]') == [0, False], 'not the early image'
+    assert 'an early one' in text(page, '.bar-firmware')
+    assert not page.locator('[data-program="5"]').is_visible()
+    assert knob(page, 'osc2Level').get_attribute('aria-valuenow') == '0'
+    knob(page, 'osc2Level').focus()
+    page.keyboard.press('ArrowUp')
+    page.keyboard.press('Delete')
+    until(page, 'virtualizer.touched.size === 0')
+    assert ram(page, 0x7D) == 0, 'its default'
+    until(page, "document.querySelector('.caption').textContent.startsWith('Idle')", 15)
+    page.keyboard.down('a')
+    until(page, "document.querySelector('.caption').textContent === 'Note 36 (C2)'")
+    page.keyboard.up('a')
+    page.click('[data-key="EDIT A"]')
+    until(page, "virtualizer.display.page === 'dC'")
+    program(page, 1)
+    tab(page, 'drums')
+    page.wait_for_selector('.pads[class~="606"]')
+    assert not page.locator('[data-param=drumBox]').is_visible()
+    program(page, 4)
+    page.wait_for_selector('[data-param="max606c.kit.compression"]')
+    assert not page.locator('.pad[data-voice=clap]').count()
+    drag(page, knob(page, 'max606c.kit.release'), 0, -40)
+    page.wait_for_timeout(400)
+    assert page.evaluate("virtualizer.sound.values['max606c.kit.release']") > 64
+    tab(page, 'sequencer')
+    assert 'Clap' not in page.locator('.steps.drum').get_attribute('aria-label')
+    # setups: its own are fine, the new ones are refused with a reason
+    tab(page, 'setups')
+    page.wait_for_selector('.slot-empty')
+    page.click('[data-slot="1"] >> text=Save here')
+    page.wait_for_selector('[data-slot="1"].used button:not([disabled])')
+    vectors = json.loads((ROOT / 'tests/core/vectors.json').read_text())['setups']['slots']
+    for n, why in ((3, '808 kit'), (4, 'program 5')):
+        path = pathlib.Path(tempfile.mkdtemp()) / 'new.json'
+        path.write_text(json.dumps({'format': 'virtualizer-303/setup', 'version': 1, 'slot': 2, 'name': '', 'bytes': vectors[n]['bytes']}))
+        page.set_input_files('[data-slot="2"] input[type=file]', path)
+        until(page, f"document.querySelector('#toast').textContent.includes('{why}')")
+    assert not page.locator('[data-slot="2"].used').count()
+    # the lab: no program 5, the warning about lost writes, and an upload
+    tab(page, 'lab')
+    saw_synth(page)
+    assert not page.locator('text=Store in the unit').is_visible()
+    page.click('text=Upload and run')
+    yes(page, 'Upload and run')
+    page.wait_for_selector('.lab-running .piano', timeout=120000)
+    page.click('.lab-side >> text=Back to the 303')
+    until(page, '!virtualizer.lab && !virtualizer.busy', 20)
+    assert page.evaluate('virtualizer.program') == 4
 
 
 def test_focus(page):

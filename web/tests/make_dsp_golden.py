@@ -13,24 +13,10 @@ import json
 import math
 import pathlib
 import random
-import re
 import sys
 
 sys.dont_write_bytecode = True
 HERE = pathlib.Path(__file__).resolve().parent
-
-
-def reads(source: str) -> list[int]:
-    """The slots a program reads, as the firmware's build finds them (build_fw303.reads)."""
-    out = set()
-    for line in source.split('\n'):
-        code = line.split('#')[0].strip()
-        if code and not code.startswith('sacc'):
-            out |= {int(x, 16) for x in re.findall(r'c\(([0-9a-f]{2})\)', code)}
-            out |= {int(x, 16) for x in re.findall(r'\blcak ([0-9a-f]{2})\b', code)}
-    return sorted(out - {0xFF})
-
-
 
 
 def main() -> int:
@@ -50,7 +36,7 @@ def main() -> int:
             words.pop()
         text = A.disassemble_program(A.to_bytes(words), 0, len(words)).split('\n')
         programs.append({'name': path.name, 'words': [f'{w:06x}' for w in words], 'text': [t.rstrip() for t in text],
-                         'reads': reads(src)})
+                         'reads': sorted(A.reads(words[2:]))})
 
     rnd = random.Random(57002)
     ones = [op for cat, op in A.OPS if cat == '1'] + [0]

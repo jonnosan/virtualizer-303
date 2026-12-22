@@ -6,7 +6,7 @@
 import { h } from './dom.js';
 
 /** Shown on the start screen and in Help. When build 3 has run on a real unit make it '': the page then says nothing. */
-export const BUILD_NOTE = 'Build 3 of the firmware has not been tried on a real unit yet; build 2 has. This page is made for both, and the demo unit runs build 3.';
+export const BUILD_NOTE = 'Build 3 of the firmware has not been tried on a real unit yet; build 2 has. This page is made for both, and the demo unit runs the final build 3.';
 
 /** feature -> what is to be proven, and whether it has been. @type {Record<string, {what: string, tested: boolean}>} */
 export const STATUS = {
@@ -31,6 +31,9 @@ export const STATUS = {
   setups: { what: 'saving, loading and erasing setups', tested: true },
   setupFiles: { what: 'setups as files', tested: true },
   lab: { what: 'uploading a DSP program', tested: true },
+  user: { what: 'storing a program of your own in the unit', tested: false },
+  kitChoice: { what: 'the 808 kit of programs 1 and 3', tested: false },
+  clap: { what: 'the max 606\'s clap', tested: false },
   install: { what: 'a DSP program that starts at power-on', tested: false },
 };
 

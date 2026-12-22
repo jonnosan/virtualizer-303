@@ -1,5 +1,5 @@
 /** The page's controls: knob, row of buttons, menu; and the ones bound to a control of the unit. @module ui/controls */
-import { paramById } from '../params.js';
+import { defaultOf, paramById } from '../params.js';
 import { programList } from './app.js';
 import { badge } from './status.js';
 import { h, letGo, newId, s, say } from './dom.js';
@@ -191,9 +191,11 @@ export function choices(buttons, { label, class: cls }) {
   /** @param {number} at */
   const stop = (at) => buttons.forEach((b, i) => { b.tabIndex = i === at ? 0 : -1; });
   const el = h('div', { class: cls, role: 'radiogroup', 'aria-label': label, onkeydown: (e) => {
-    const at = buttons.indexOf(e.target);
-    const n = buttons.length;
-    const to = { ArrowRight: (at + 1) % n, ArrowDown: (at + 1) % n, ArrowLeft: (at + n - 1) % n, ArrowUp: (at + n - 1) % n, Home: 0, End: n - 1 }[e.key];
+    const usable = buttons.filter((b) => !/** @type {HTMLButtonElement} */ (b).disabled && !b.hidden);
+    const at = usable.indexOf(e.target);
+    const n = usable.length;
+    const next = { ArrowRight: (at + 1) % n, ArrowDown: (at + 1) % n, ArrowLeft: (at + n - 1) % n, ArrowUp: (at + n - 1) % n, Home: 0, End: n - 1 }[e.key];
+    const to = next === undefined ? undefined : buttons.indexOf(usable[next]);
     if (at < 0 || to === undefined || e.ctrlKey || e.altKey || e.metaKey) return;
     e.preventDefault();
     stop(to);
@@ -251,9 +253,10 @@ const partClass = (p) => (p.channel === 'drum' ? 'drum' : 'bass');
 export function control(app, scope, id, { label, class: cls = '', quiet } = {}) {
   const p = paramById(id);
   const name = label ?? p.label;
-  const help = [p.help, p.cc === null ? '' : `CC ${p.cc}${p.page ? `, page ${p.page}` : ''}. Double-click: ${p.format(p.default ?? 0)}.`].filter(Boolean).join('\n');
-  const reset = () => { if (p.default !== null) app.set(id, p.default); };
-  const base = { label: name, help, class: `${partClass(p)} ${cls}` };
+  const start = () => defaultOf(p, app.features);
+  const help = () => [p.help, p.cc === null ? '' : `CC ${p.cc}${p.page ? `, page ${p.page}` : ''}. Double-click: ${p.format(start() ?? 0)}.`].filter(Boolean).join('\n');
+  const reset = () => { const v = start(); if (v !== null) app.set(id, v); };
+  const base = { label: name, help: help(), class: `${partClass(p)} ${cls}` };
   /** @type {any} */
   let w;
   if (p.options) {
@@ -261,16 +264,19 @@ export function control(app, scope, id, { label, class: cls = '', quiet } = {}) 
     const make = p.options.length <= 2 ? segmented : menu;
     w = make({ ...base, options, onpick: (v) => app.set(id, v), onreset: reset });
   } else {
-    w = new Knob({ ...base, min: p.min, max: p.max, reset: p.default, centre: p.centre, format: p.format, oninput: (v) => app.set(id, v) });
+    w = new Knob({ ...base, min: p.min, max: p.max, reset: start(), centre: p.centre, format: p.format, oninput: (v) => app.set(id, v) });
   }
   w.el.dataset.param = id;
   scope.watch(() => {
     const v = app.value(id);
     if (p.options) w.show(p.options.findIndex((o) => v >= o.from && v <= o.to));
-    else w.set(v);
+    else {
+      w.reset = start();
+      w.set(v);
+    }
     const why = app.reason(id);
     w.disable(!!why, why && why !== quiet?.() ? why : null);
-    w.el.title = why ? `${why}\n${p.help}` : help;
+    w.el.title = why ? `${why}\n${p.help}` : help();
     if (w.modulate) w.modulate(app.modulation(id));
   });
   return w.el;

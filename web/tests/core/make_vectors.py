@@ -28,6 +28,8 @@ import build_fw303 as B  # noqa: E402  (puts src/dsp on the path)
 import mon  # noqa: E402
 import pans  # noqa: E402
 import tables  # noqa: E402
+import tms57002asm  # noqa: E402
+import user_program  # noqa: E402
 from emu51 import Board  # noqa: E402
 
 RATE = tables.RATE
@@ -52,13 +54,20 @@ def in_image(name: str, data) -> None:
         raise SystemExit(f'{name}: not in the image; the sources and the image do not belong together')
 
 
-def board(eeprom: bytes | None = None, ms: int = 2000) -> Board:
-    if eeprom is None:
-        ee = bytearray([0xFF]) * 1024
-        ee[0x3E8:0x3EC] = bytes([CH303 + 1, 0, 3, 3])
-        ee[0x3F9] = CHDRUM + 1
-        eeprom = bytes(ee)
-    b = Board(IMAGE, eeprom)
+def reads_all() -> bytes:
+    """A program for number 5 that reads every slot the firmware writes, so that nothing is held back. It makes no sound."""
+    slots = [*range(0x10, 0x30), *range(0x31, 0x40), *range(0x48, 0x50), 0x51]
+    source = ['st0 diri plri diro plro sel m=2', 'st1 movm', *(f'lacc c({k:02x})' for k in slots)]
+    source += [f'bioz {len(slots) + 4:02x}', 'lacc c(ff)', 'lcaa', 'lpc c*', 'idle']
+    return user_program.build('READ ALL', tms57002asm.assemble('\n'.join(source))[2:], {})
+
+
+def board(ms: int = 2000, stored: bytes = b'') -> Board:
+    ee = bytearray([0xFF]) * 1024
+    ee[0x3E8:0x3EC] = bytes([CH303 + 1, 0, 3, 3])
+    ee[0x3F9] = CHDRUM + 1
+    ee[user_program.BASE:user_program.BASE + len(stored)] = stored
+    b = Board(IMAGE, bytes(ee))
     b.run_ms(ms)
     b.take_tx()
     return b
@@ -70,10 +79,10 @@ def cc(b: Board, ch: int, num: int, v: int, ms: float = 12) -> None:
 
 
 def in_program(n: int) -> Board:
-    b = board()
+    b = board(stored=reads_all() if n == B.USER_PROGRAM else b'')
     if n:
         b.midi_in(bytes([0xC0 | CH303, n]))
-        b.run_ms(60)
+        b.run_ms(60 if n < B.USER_PROGRAM else 300)
     assert b.iram[0x79] == n
     return b
 
@@ -157,17 +166,31 @@ def curves() -> dict:
 
 
 # ---- the drums --------------------------------------------------------------------------------------------------------
+def small_808() -> list[dict]:
+    """The controls of programs 1 and 3 with the 808 chosen (kit 4 here): the tables of the full 808 for the same CCs, the kick's tune
+    KIT8_KK steps on (fw303.asm drum_cc)."""
+    mine = {num for kit, num, *_ in B.drum_ccs() if kit == 1}
+    out = []
+    for kit, num, slot, law, mid in B.drum_ccs():
+        if kit == 2 and num in mine:
+            table = B.drum_table(law, mid)
+            if num == 21:
+                table = [table[min(63, i + B.KIT8_KK // 2)] for i in range(64)]
+            out.append({'kit': 4, 'cc': num, 'law': law, 'mid': table[32], 'table': table, 'image': B.drum_table(law, mid)})
+    return out
+
+
 def drums() -> dict:
-    ccs = []
+    ccs = small_808()
     for kit, num, _slot, law, mid in [*B.drum_ccs(), (3, B.SNARE_CC, None, 'level', snare_mid())]:
         ccs.append({'kit': kit, 'cc': num, 'law': law, 'mid': mid, 'table': B.drum_table(law, mid)})
     knob_cc = (30, 52, 53, 54)
     for voice, knob, _slot, law, mid in B.hit_ccs():
         kit, name = B.HIT_NAMES[voice]
-        ccs.append({'kit': {'606': 1, '808': 2}[kit], 'cc': knob_cc[knob], 'law': law, 'mid': mid, 'voice': name,
+        ccs.append({'kit': {'606': 1, '808': 2, 'small808': 4}[kit], 'cc': knob_cc[knob], 'law': law, 'mid': mid, 'voice': name,
                     'table': B.drum_table(law, mid)})
     for e in ccs:
-        in_image(f'DRUMTAB CC {e["cc"]}', b''.join(w.to_bytes(4, 'big')[:3] for w in e['table']))
+        in_image(f'DRUMTAB CC {e["cc"]}', b''.join(w.to_bytes(4, 'big')[:3] for w in e.pop('image', e['table'])))
     names = [v for _, v in B.HIT_NAMES]
     rows = B.drum_map()
     in_image('DRUMMAP', [x for r in rows for x in r] + [0xFF])
@@ -234,7 +257,7 @@ def responds() -> list[dict]:
     """Per program and channel: the CCs that change a kept RAM byte or write a DSP coefficient (the raw copies of the panel's
     values, slots 20-2F, count only for 2B and 2C: the drive and the output level, which have no other slot)."""
     out = []
-    for prog in range(B.NPROG):
+    for prog in [*range(B.NPROG), B.USER_PROGRAM]:
         base = in_program(prog)
         base.dsp.writes.clear()
         for ch in (CH303, CHDRUM):
@@ -259,7 +282,7 @@ def ram_sweep() -> dict:
     """{CC: [the kept RAM bytes it changed, {address: [the byte after value 0, 1 .. 127]}]}: program 0, the 303's channel."""
     out = {}
     base = board()
-    for num in [*range(70, 91), 92, 94, 95, 102, 103, *range(105, 117)]:
+    for num in [*range(70, 91), 92, 94, 95, 102, 103, *range(105, 117), 119]:
         b = copy.deepcopy(base)
         seen = []
         for v in range(128):
@@ -285,16 +308,17 @@ def pan_ram() -> dict:
 # ---- setups ------------------------------------------------------------------------------------------------------------
 def setups() -> dict:
     in_image('SNDTAB', [x for r in B.SOUND for x in r])
-    b = board()
+    b = board(stored=reads_all())
     r = random.Random(3)
     slots = []
-    for n in range(3):
+    for n in range(5):                                 # 3: the 808 in program 1; 4: the program in the EEPROM
         for num in [*range(70, 88), 89, 90, 92, 94, 95, 102, 103, *range(105, 115)]:
             cc(b, CH303, num, r.randrange(128), 5)
         if n:
             cc(b, CH303, 115, r.randrange(1, 128), 5)
-        b.midi_in(bytes([0xC0 | CH303, (0, 2, 4)[n]]))
-        b.run_ms(60)
+        cc(b, CH303, 119, 127 if n == 3 else 0, 30)
+        b.midi_in(bytes([0xC0 | CH303, (0, 2, 4, 1, 5)[n]]))
+        b.run_ms(300)
         cc(b, CH303, 117, n, 1000)
         slots.append({'slot': n, 'bytes': b.ee.mem[48 * n:48 * n + len(B.SOUND) + 2].hex(),
                       'ram': bytes(b.iram).hex()})
@@ -303,12 +327,12 @@ def setups() -> dict:
 
 
 def display() -> list[dict]:
-    """The display's RAM (0x44-0x52) with something known on it."""
+    """The display's RAM (0x44-0x52) with something known on it, and who has the digits (0x3F)."""
     out = []
     b = board()
 
     def shot(what):
-        out.append({'what': what, 'ram': bytes(b.iram[0x44:0x53]).hex()})
+        out.append({'what': what, 'ram': bytes(b.iram[0x44:0x53]).hex(), 'mode': b.iram[0x3F]})
     shot('idle')
     b.midi_in(bytes([0x90, 45, 100]))
     b.run_ms(30)
@@ -323,13 +347,47 @@ def display() -> list[dict]:
     for _ in range(5):
         b.press(B.KEYCODES['EDIT A'], 80, 80)
     b.run_ms(3000)
+    shot('a value stays')
     b.press(B.KEYCODES['ENGINE L'], 80, 20)
     shot('Pr label')
     b.press(B.KEYCODES['IN/OUT'], 80, 20)
     b.midi_in(bytes([0xB0, 115, 77]))
     b.run_ms(40)
     shot('running, random bass')
+    b.run_ms(11000)
+    for n in range(24):                                # nobody touches it: the steps, whatever they show
+        b.run_ms(73)
+        shot(f'steps {n}')
+    b.press(B.KEYCODES['IN/OUT'], 80, 1300)
+    shot('stopped: the page')
+    b.midi_in(bytes([0xC0, 1]))
+    b.run_ms(100)
+    while B.PAGES[b.iram[0x4C]].label != 'bo':
+        b.press(B.KEYCODES['EDIT B'], 80, 80)
+    shot('bo label')
     return out
+
+
+def stored_program() -> dict:
+    """Program 5: the bytes and messages of tests/user_program.py for a real program, and what the firmware makes of them."""
+    m = json.loads((FW / 'tests/mono101.json').read_text(encoding='utf-8'))
+    words = [int(w, 16) for w in m['program']]
+    coefs = {int(k, 16): int(v, 16) for k, v in m['presets']['bass'].items()}
+    data = user_program.build('MONO101', words[2:], coefs)
+    messages = user_program.store(data)
+    b = board()
+    good = lambda: bool(b.iram[0x23] & 2)                                                      # noqa: E731
+    states = [good()]
+    for x in messages:
+        b.midi_in(x)
+        b.run_ms(250 if x is messages[-1] else 60)
+        b.take_tx()
+        if x in (messages[0], messages[-2], messages[-1]):
+            states.append(good())
+    assert states == [False, False, False, True], states
+    return {'base': user_program.BASE, 'size': user_program.SIZE, 'name': 'MONO101', 'words': m['program'],
+            'coefs': {f'{k:02x}': f'{v:08x}' for k, v in coefs.items()}, 'data': data.hex(), 'messages': [x.hex() for x in messages],
+            'remove': user_program.remove().hex()}
 
 
 def main() -> None:
@@ -338,10 +396,11 @@ def main() -> None:
         'image': hashlib.sha256(IMAGE).hexdigest(), 'id': IMAGE[0x30:IMAGE.index(b' ', 0x30 + len(ID))].decode(),
         'frames': frames(), 'replies': replies(), 'curves': curves(), 'drums': drums(), 'patterns': patterns(),
         'pages': [dict(label=p.label, slot=p.slot, max=p.max, eeprom=p.eeprom, virtual=p.virtual, signed=p.signed,
-                       programs=[n for n in range(B.NPROG) if B.page_programs(p) >> n & 1]) for p in B.PAGES],
+                       programs=[n for n in range(B.NPROG + 1) if B.page_programs(p) >> n & 1]) for p in B.PAGES],
         'keycodes': B.KEYCODES, 'ledBits': B.LED_BITS, 'ladder': [B.ladder_led(s) for s in range(16)],
         'ladderEnds': B.LADDER_ENDS, 'font': {c: B.char_seg(c) for c in map(chr, range(0x20, 0x80))}, 'half': list(B.HALF),
-        'defaults': {'ram': bytes(boot.iram).hex(), 'ui': B.UI_DEFAULTS[:17]},
+        'defaults': {'ram': bytes(boot.iram).hex(), 'ui': B.UI_DEFAULTS[:17], 'osc2': B.O2_DEFAULTS},
+        'stored': stored_program(),
         'vmap': {70 + k: s for k, (s, _) in B.VMAP.items()},
         'setups': setups(), 'display': display(), 'ramSweep': ram_sweep(), 'drumRam': pan_ram(), 'responds': responds(),
     }

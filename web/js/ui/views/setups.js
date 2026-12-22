@@ -1,6 +1,6 @@
 /** Setups: the unit's eight slots. Names and files are the page's own: the unit stores no names. @module ui/views/setups */
-import { PROGRAMS, curves, fmtHz, paramById } from '../../params.js';
-import { SETUP_LENGTH, SLOTS, parseSetup } from '../../setup.js';
+import { KITS, NO_FEATURES, PROGRAMS, USER_PROGRAM, curves, fmtHz, kitOf, paramById } from '../../params.js';
+import { SETUP_LENGTH, SLOTS, parseSetup, tooNew } from '../../setup.js';
 import { badge } from '../status.js';
 import { confirmDialog, download, fileName, fill, h, openButton, toast } from '../dom.js';
 
@@ -49,14 +49,15 @@ const names = {
   },
 };
 
-/** What is in a setup, as [heading, text] pairs. @param {import('../../setup.js').Setup} setup */
-function contents({ program, values: v }) {
+/** What is in a setup, as [heading, text] pairs. @param {import('../../setup.js').Setup} setup @param {import('../app.js').App} app */
+function contents({ program, values: v }, app) {
   const p = PROGRAMS[program];
   const says = (id) => paramById(id).format(v[id]);
   const pattern = (random, builtIn) => (v[random] ? `random #${v[random]}` : `built-in ${v[builtIn]}`);
   const lfos = [1, 2].filter((n) => v[`lfo${n}Depth`]).map((n) => `${n}: ${says(`lfo${n}Target`).toLowerCase()}`);
   return /** @type {[string, string][]} */ ([
-    ['Program', `${program}: ${p.name}`],
+    ['Program', program === USER_PROGRAM ? `5: ${app.unit?.stored ? `${app.programName(program)}, as it is stored` : 'none is stored, so program 0 comes instead'}` : `${program}: ${p.name.replace(/ \+ 606$/, '')}`],
+    p.kit === '606' && ['Kit', KITS[/** @type {import('../../params.js').Kit} */ (kitOf(program, v.drumBox > 0, app.features))]],
     ['Tempo', says('tempo')],
     p.bass && ['Bass', pattern('bassRandom', 'bassPattern')],
     p.kit && ['Drums', pattern('drumRandom', 'drumPattern')],
@@ -104,7 +105,7 @@ export function build(app) {
     h('p', {}, 'A DSP program is installed where the unit keeps its setups. Remove it in the DSP lab, under "Start at power-on", and they come back.'));
   const el = h('div', { class: 'view setups' }, h('section', { class: 'group' },
     h('h3', {}, 'Setups in the unit', badge('setups'), h('span', { class: 'group-why quiet' }, 'Slot 0 is the power-on sound.')), grid, blocked, all, power,
-    h('p', { class: 'hint' }, 'A setup keeps the program and all 303, sequencer and LFO settings. It does not keep the drum controls and pans, FX mode or the MIDI channels. ',
+    h('p', { class: 'hint' }, 'A setup keeps the program, the kit of programs 1 and 3, and all 303, sequencer and LFO settings. A setup with program 5 brings that program back as it is stored. A setup does not keep the drum controls and pans, FX mode or the MIDI channels. ',
       'Names are kept in this browser and in files; the unit stores none. The slots use memory where the original firmware kept its presets: back those up before the first save if you may want them again.')));
 
   /** The other slots with the same sound. @param {number} slot @param {Uint8Array} bytes */
@@ -168,6 +169,10 @@ export function build(app) {
     try {
       const list = readSetupFile(text);
       check(list);
+      for (const x of list) {
+        const why = tooNew(parseSetup(x.bytes), app.unit?.features ?? NO_FEATURES);
+        if (why) throw new Error(`This unit cannot use ${list.length > 1 ? `setup ${x.slot} of the file` : 'the setup in the file'}. ${why} Nothing was written.`);
+      }
       return list;
     } catch (e) {
       toast(String(/** @type {Error} */ (e).message), 'error');
@@ -221,7 +226,7 @@ export function build(app) {
       : h('span', { class: 'slot-name' }, x ? 'Empty' : 'Reading');
     return h('article', { class: `slot${x?.ok ? ' used' : ''}`, 'data-slot': i, 'aria-label': `Setup ${i}` },
       h('div', { class: 'slot-head' }, h('span', { class: 'slot-number' }, String(i)), title, i === 0 && h('span', { class: 'power-on' }, 'power-on')),
-      x?.ok ? h('dl', {}, contents(x).map(([k, t]) => [h('dt', {}, k), h('dd', {}, t)]))
+      x?.ok ? h('dl', {}, contents(x, app).map(([k, t]) => [h('dt', {}, k), h('dd', {}, t)]))
         : h('p', { class: 'slot-empty' }, !x ? '' : i ? 'Save the present sound here, or upload a file.' : 'The unit starts with its default sound.'),
       h('div', { class: 'buttons' }, x?.ok && button('Load', () => load(i), 'primary'), button('Save here', () => save(i)),
         x?.ok && button('Download', () => download(`setup-${fileName(names.get(i, x.bytes) || String(i))}.json`, file({ format: ONE, version: 1, ...entry(x) }))),

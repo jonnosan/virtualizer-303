@@ -8,7 +8,7 @@
 import { FIRMWARE, Unit } from '../unit.js';
 import { createDemoPort } from '../demo/demo.js';
 import * as midi from '../webmidi.js';
-import { PROGRAMS, paramByCC, paramById } from '../params.js';
+import { NO_FEATURES, PROGRAMS, USER_PROGRAM, defaultOf, kitOf, paramByCC, paramById } from '../params.js';
 import * as upload from '../dsp/upload.js';
 import { takeLock } from '../dsp/locks.js';
 import { toast } from './dom.js';
@@ -81,11 +81,14 @@ export class App extends EventTarget {
     this.sound = null;
     /** @type {import('../unit.js').Display | null} */
     this.display = null;
+    /** What the unit has stored as program 5. @type {{name: string, instructions: number, coefs: number, bytes: number} | null} */
+    this.user = null;
     /** The names of the MIDI ports of the last attempt, whatever came of it. @type {{input: string, output: string} | null} */
     this.tried = null;
     /** Why the last attempt to connect failed. @type {{title: string, lines: string[]} | null} */
     this.failure = null;
-    /** A DSP program that was sent to the unit and runs there. @type {{name: string, compiled: any} | null} */
+    /** A DSP program that was sent to the unit and runs there. values: where its controls stand, by id, if they were moved.
+     *  @type {{name: string, compiled: any, values?: Map<string, number>} | null} */
     this.lab = null;
     /** A DSP program starts at power-on: there is no room for setups. */
     this.installed = false;
@@ -289,6 +292,7 @@ export class App extends EventTarget {
    * @param {Unit} unit
    */
   async readKept(unit) {
+    await this.readUser(unit);
     const o = this.labOptions;
     const other = await upload.busyElsewhere(o);
     if (other) {
@@ -323,6 +327,14 @@ export class App extends EventTarget {
       } catch { /* no storage, or damaged: of no use */ }
     }
     Object.assign(this, { installed, elsewhere: !!other, needsRepair: !!pending, pending, leftOver, hasBackup });
+  }
+
+  /** What is stored as program 5 now. @param {Unit} unit */
+  async readUser(unit) {
+    const user = await unit.readStored().catch(() => this.user);
+    if (this.unit && this.unit !== unit) return;
+    this.user = user;
+    this.changed();
   }
 
   /** Whether a DSP program of this page still runs, by the note it left when it was sent. */
@@ -367,6 +379,12 @@ export class App extends EventTarget {
       if (program !== 0 && this.lab && !this.busy) this.labEnded();
       this.changed();
     });
+    on('kit', () => {
+      for (const id of [...this.touched.keys()]) if (paramById(id).kit) this.touched.delete(id);
+      this.changed();
+    });
+    on('foreign', ({ foreign }) => { if (!foreign && this.lab && !this.busy) this.labEnded(); });
+    on('stored', () => { if (!this.busy) this.readUser(unit); });
     on('restarted', () => {
       this.touched.clear();
       if (this.busy) return;
@@ -405,6 +423,7 @@ export class App extends EventTarget {
     this.sound = null;
     this.display = null;
     this.lab = null;
+    this.user = null;
     this.installed = false;
     this.needsRepair = false;
     this.pending = null;
@@ -439,6 +458,32 @@ export class App extends EventTarget {
     return this.unit?.program ?? 0;
   }
 
+  /** What the unit's build of the firmware can do. */
+  get features() {
+    return this.unit?.features ?? NO_FEATURES;
+  }
+
+  /** The drum kit that plays, or null. */
+  get kit() {
+    return this.unit?.kit ?? null;
+  }
+
+  /** The kit a program would play now. @param {number} program */
+  kitOf(program) {
+    return kitOf(program, !!this.unit?.box, this.features);
+  }
+
+  /** A program's name as it is now: with the kit that is chosen, or the stored program's own. @param {number} program */
+  programName(program) {
+    if (program === USER_PROGRAM) return this.user?.name || PROGRAMS[program].name;
+    return this.kitOf(program) === '808s' ? PROGRAMS[program].name.replace('606', '808') : PROGRAMS[program].name;
+  }
+
+  /** Programs as people read them. Program 5 takes what program 0 takes; it is named only where there is one. @param {ReadonlyArray<number>} list */
+  programWords(list) {
+    return programList(list.filter((n) => n !== USER_PROGRAM || this.unit?.stored));
+  }
+
   /** @param {import('../unit.js').Sound} sound */
   _take(sound) {
     this.sound = sound;
@@ -469,7 +514,7 @@ export class App extends EventTarget {
     // The unit keeps the tempo and the named values more coarsely than a CC does: where both mean the same, stay where we were.
     const mine = this.mine.get(id);
     if (mine !== undefined && there !== undefined && (p.options || id === 'tempo') && p.format(mine) === p.format(there)) return mine;
-    return there ?? p.default ?? 0;
+    return there ?? defaultOf(p, this.features) ?? 0;
   }
 
   /** Why a control does nothing now, or null. @param {string} id @returns {string | null} */
@@ -477,7 +522,12 @@ export class App extends EventTarget {
     const p = paramById(id);
     if (!this.unit) return 'Not connected.';
     if (id === 'waveform' && FIXED_WAVE[this.program] !== undefined) return `Always ${p.format(FIXED_WAVE[this.program]).toLowerCase()} here.`;
-    if (!p.programs.includes(this.program)) return `Only in program${p.programs.length > 1 ? 's' : ''} ${programList(p.programs)}.`;
+    if (p.needs && !this.features[p.needs]) return 'This unit\'s build of the firmware does not have it.';
+    if (!p.programs.includes(this.program)) {
+      const words = this.programWords(p.programs);
+      return `Only in program${/\D/.test(words) ? 's' : ''} ${words}.`;
+    }
+    if (p.kit && p.kit !== this.kit) return 'Another kit plays now.';
     if (id === 'delayTime' && this.value('delaySync') > 14) return 'Tied to the tempo.';
     return this.unit.blocked(p.channel, p.kind === 'program' ? 'program' : 'cc');
   }
@@ -532,7 +582,7 @@ export class App extends EventTarget {
     const v = this.value(`lfo${n}Target`);
     const o = options.find((x) => v >= x.from && v <= x.to);
     const works = o.programs.includes(this.program);
-    return { label: o.label, param: works ? paramByCC(o.channel, o.cc, this.program) ?? null : null };
+    return { label: o.label, param: works ? paramByCC(o.channel, o.cc, this.kit) ?? null : null };
   }
 
   // ---- doing things ----------------------------------------------------------------------------------------------------------
@@ -572,10 +622,11 @@ export class App extends EventTarget {
   setProgram(program) {
     return this.run(async () => {
       if (!this.unit) return;
+      if (program === USER_PROGRAM && !this.unit.stored) return void toast('The unit has no program of your own yet: store one in the DSP lab.', 'error');
       if (this.lab) {
         await this.alone((unit) => upload.returnToFirmware(unit, { ...this.labOptions, prog: program }));
         this.labEnded();
-        toast(`Program ${program}: ${PROGRAMS[program].name}`);
+        toast(`Program ${program}: ${this.programName(program)}`);
         return;
       }
       const why = this.reason('program');
@@ -583,6 +634,19 @@ export class App extends EventTarget {
       await this.unit.programChange(program);
       await this.refresh();
     });
+  }
+
+  /** Start the stored program 5, also over an older one that runs under this number. @returns {Promise<boolean>} */
+  async startUser() {
+    const { unit } = this;
+    if (!unit) return false;
+    if (this.lab) await this.setProgram(USER_PROGRAM);
+    else {
+      if (unit.program === USER_PROGRAM) await unit.programChange(0);     // a clean start: it may still have the older one in the DSP
+      if (!await unit.programChange(USER_PROGRAM)) return false;
+      await this.refresh();
+    }
+    return unit.program === USER_PROGRAM && !this.lab;
   }
 
   labEnded() {

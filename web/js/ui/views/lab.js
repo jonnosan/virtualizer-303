@@ -2,8 +2,11 @@
  *  they only ever become text nodes. @module ui/views/lab */
 import { MAX_INSTRUCTIONS } from '../../dsp/asm.js';
 import { formatValue } from '../../dsp/coef.js';
-import { addReads, compilePackage, controlPosition, controlValue, newPackage, packageToJson, parsePackage, powerOnDifferences } from '../../dsp/package.js';
+import { addReads, compilePackage, controlPosition, controlValue, controlWord, newPackage, packageToJson, parsePackage, powerOnDifferences } from '../../dsp/package.js';
+import { STORE_WARNING, readStoredPackage, removeStored, storeProgram, storedForm } from '../../dsp/store.js';
 import * as upload from '../../dsp/upload.js';
+import { NAME_LENGTH, SIZE, measure, shortName } from '../../stored.js';
+import { USER_PROGRAM } from '../../params.js';
 import { Knob, segmented } from '../controls.js';
 import { Keyboard } from '../keyboard.js';
 import { LINKS } from '../links.js';
@@ -20,7 +23,11 @@ const DATA_FIELDS = ['author', 'notes', 'coefs', 'controls', 'midi'];
 
 /** How far an upload is, of all its phases together: [from, share of the time]. */
 const PHASES = { check: [0, 0.01], backup: [0.01, 0.06], write: [0.07, 0.5], load: [0.57, 0.02], values: [0.59, 0.11], restore: [0.7, 0.29], verify: [0.99, 0.01], done: [1, 0] };
-const share = (p) => PHASES[p.phase][0] + PHASES[p.phase][1] * (p.total ? p.done / p.total : 0);
+/** The same for storing one as program 5. */
+const STORE_PHASES = { check: [0, 0.01], backup: [0.01, 0.12], write: [0.13, 0.7], verify: [0.83, 0.16], restore: [0.1, 0.89], done: [1, 0] };
+const share = (phases, p) => phases[p.phase][0] + phases[p.phase][1] * (p.total ? p.done / p.total : 0);
+/** What the check says about writes to slots that nobody reads: only a matter for builds that make them. */
+const SPOILERS = ['missing', 'missing-at-power-on'];
 
 /** Lines of text with their numbers. */
 class Editor {
@@ -81,6 +88,7 @@ export function build(app, scope) {
   let keyboard = null;
   let visible = false;
   let shownFor = /** @type {any} */ (undefined);
+  let safe = false;                     // the unit leaves out writes that the program would not take
 
   // ---- the program on the page
   const examples = h('select', { 'aria-label': 'Example programs', onchange: async () => {
@@ -110,6 +118,7 @@ export function build(app, scope) {
     pkg = p && typeof p === 'object' && !Array.isArray(p) ? { ...p } : {};
     compiled = compilePackage(pkg);
     title.value = compiled.name;
+    storeName.value = shortName(compiled.name).toUpperCase();
     source.text = compiled.source;
     data.text = `${JSON.stringify(Object.fromEntries(DATA_FIELDS.filter((k) => k in pkg).map((k) => [k, pkg[k]])), null, 2)}\n`;
     dataError = '';
@@ -158,13 +167,16 @@ export function build(app, scope) {
       : `Assembled: ${n} of ${MAX_INSTRUCTIONS} instructions. ${!Object.keys(compiled.midi).length ? 'It plays no notes.'
         : compiled.firmwareNotes ? 'MIDI notes and the unit\'s sequencer play it.' : 'Only this page\'s keyboard plays it.'}`);
     summary.classList.toggle('bad', errors.length > 0);
+    safe = app.features.user;
     const item = (kind) => (x) => h('li', { class: kind }, x.line ? h('button', { type: 'button', class: 'line-link', onclick: () => { showTab(0); source.go(x.line); } }, `line ${x.line}`) : null, ` ${x.message}`,
       (x.code === 'missing' || x.code === 'missing-at-power-on') && [' ', h('button', { type: 'button', class: 'btn small', onclick: () => {
         source.text = addReads(source.text, x.code === 'missing' ? compiled.missing : compiled.missingAtPowerOn);
         edited();
         check();
       } }, 'Add the reads')]);
-    fill(findings, errors.map(item('error')), compiled.warnings.map(item('warning')));
+    const spoils = (x) => SPOILERS.includes(x.code);
+    fill(findings, errors.map(item('error')), compiled.warnings.filter((x) => !safe || !spoils(x)).map(item('warning')),
+      safe && compiled.missing.length > 0 && compiled.warnings.filter((x) => x.code === 'missing').map((x) => item('left-out')({ ...x, message: `${x.message}. This unit leaves such writes out, so here it is no fault` })));
     buttons();
   }
 
@@ -191,17 +203,18 @@ export function build(app, scope) {
 
   // ---- running it
   /** A long job with the unit, behind a dialog. @param {string} name @param {boolean} cancels
-   *  @param {(unit: any, progress: (p: any) => void, o: any) => Promise<any>} job @returns {Promise<any>} undefined: it failed
+   *  @param {(unit: any, progress: (p: any) => void, o: any) => Promise<any>} job @param {Record<string, number[]>} [phases]
+   *  @returns {Promise<any>} undefined: it failed
    *  @throws {upload.UploadError} 'other-unit': nothing was done, the person has to be asked */
-  async function withProgress(name, cancels, job) {
+  async function withProgress(name, cancels, job, phases = PHASES) {
     const stop = new AbortController();
     const dialog = progressDialog(name, { cancel: cancels ? () => stop.abort() : undefined, hint: 'Leave this page open and do not store setups on the unit until it is done.' });
     try {
       return await app.alone(async (unit) => {
         try {
           return await job(unit, (p) => {
-            dialog.set(share(p), p.text);
-            if (['values', 'restore', 'done'].includes(p.phase)) dialog.lock();
+            dialog.set(share(phases, p), p.text);
+            if (['values', 'verify', 'restore', 'done'].includes(p.phase)) dialog.lock();
           }, { ...app.labOptions, signal: stop.signal });
         } finally {
           if (app.unit === unit) {
@@ -216,7 +229,7 @@ export function build(app, scope) {
       if (code === 'other-unit') throw e;
       if (code === 'cancelled') {
         if (needsRepair) toast('Cancelled, but the setups are not back in the unit yet: see the notice at the top of the page.', 'error');
-        else toast('Cancelled. The setups are as before.');
+        else toast(phases === STORE_PHASES ? String(/** @type {Error} */ (e).message) : 'Cancelled. The setups are as before.');
       } else toast(String(/** @type {Error} */ (e).message), 'error');
       return undefined;
     } finally {
@@ -249,6 +262,7 @@ export function build(app, scope) {
     const r = await app.run(() => app.alone((unit) => upload.returnToFirmware(unit, app.labOptions)));
     if (!r) return;
     app.labEnded();
+    if (r.prog) return void toast(`Program ${r.prog} is back: ${app.programName(r.prog)}`);
     toast(r.soundKept ? 'The 303 is back, with its sound' : 'The 303 is back, with the default sound');
   }
 
@@ -290,6 +304,9 @@ export function build(app, scope) {
       keyboard?.el);
   }
 
+  /** Where a control of the running program stands: that is what a store keeps. @param {import('../../dsp/package.js').Control} x @param {number} v */
+  const moved = (x, v) => { if (app.lab) (app.lab.values ??= new Map()).set(x.id, v); };
+
   /** A control of the running program; writes follow each other, only the last value waits.
    *  @param {any} unit @param {import('../../dsp/package.js').Control} x @param {(job: Promise<any>) => void} quiet */
   function slotControl(unit, x, quiet) {
@@ -297,6 +314,7 @@ export function build(app, scope) {
     let busy = false;
     const send = async (value) => {
       want = value;
+      moved(x, value);
       if (busy) return;
       busy = true;
       try {
@@ -322,6 +340,72 @@ export function build(app, scope) {
     return knob.el;
   }
 
+  // ---- in the unit, as program 5
+  const storeState = h('p', {});
+  const storeSize = h('p', { class: 'hint' });
+  const storeName = h('input', { maxlength: NAME_LENGTH, 'aria-label': 'Name in the unit' });
+  /** The program on the page runs, and its controls were moved. */
+  const isMoved = () => !!app.lab?.values?.size && JSON.stringify([app.lab.compiled.words, app.lab.compiled.controls]) === JSON.stringify([compiled.words, compiled.controls]);
+  /** Its starting values, or where its controls stand while it runs. */
+  function startNow() {
+    const start = new Map(compiled.start);
+    if (isMoved()) for (const c of compiled.controls) if (app.lab?.values?.has(c.id)) start.set(c.slot, controlWord(c, /** @type {number} */ (app.lab.values.get(c.id))));
+    return start;
+  }
+  const storeButton = h('button', { type: 'button', class: 'btn', onclick: async () => {
+    check();
+    if (!good() || !app.unit) return;
+    const [now, form, name] = [compiled, storedForm(compiled, startNow()), shortName(storeName.value) || 'PROGRAM'];
+    const old = app.user;
+    if (!await confirmDialog({ title: `Store "${now.name}" in the unit?`, yes: 'Store and start', danger: true, text: h('div', {},
+      h('p', {}, STORE_WARNING), old && h('p', {}, h('strong', {}, `"${old.name || 'A program without a name'}" is stored there now and will be lost.`), ' "Open the stored one" keeps it on this page, where you can save it as a file.'),
+      isMoved() ? h('p', {}, 'Its controls are stored as they stand now.') : null,
+      h('p', {}, 'It takes about 15 seconds. The program starts afterwards: turn your monitors down, a new one can be loud. Its own knobs stay on this page only; in the unit it answers to notes and to the controllers it reads.')) })) return;
+    keyboard?.releaseAll();
+    const r = await withProgress(`Storing "${now.name}"`, true, (unit, progress, o) => storeProgram(unit, { name, words: form.words, start: form.start }, progress, o), STORE_PHASES);
+    if (!r) return;
+    const runs = await app.run(() => app.startUser());
+    toast(runs ? `"${r.name}" is stored and runs as program 5` : `"${r.name}" is stored. Choose program 5 to start it.`);
+  } }, 'Store in the unit');
+  const selectButton = h('button', { type: 'button', class: 'btn', onclick: () => app.setProgram(USER_PROGRAM) }, 'Select program 5');
+  const openStored = h('button', { type: 'button', class: 'btn', onclick: async () => {
+    if (!await mayReplace()) return;
+    const p = await app.run(() => app.alone((unit) => readStoredPackage(unit)));
+    if (p) take(p);
+    else if (app.unit) toast('There is no good program in the unit.', 'error');
+  } }, 'Open the stored one');
+  const dropButton = h('button', { type: 'button', class: 'btn', onclick: async () => {
+    if (!await confirmDialog({ title: `Remove "${app.user?.name || 'program 5'}" from the unit?`, yes: 'Remove', danger: true,
+      text: 'The unit then has no program 5, and a setup that uses it brings program 0 instead. If you may want it again, open it here first and save it as a file.' })) return;
+    const done = await app.run(() => app.alone(async (unit) => {
+      await removeStored(unit, app.labOptions);
+      await app.readUser(unit);
+      return true;
+    }));
+    if (done) toast('The unit has no program 5 any more');
+  } }, 'Remove it');
+  const storing = h('section', { class: 'group' }, h('h3', {}, 'Program 5: your own, kept in the unit', badge('user')), storeState,
+    h('label', { class: 'field' }, 'Name in the unit', storeName), storeSize, h('div', { class: 'buttons' }, storeButton, selectButton, openStored, dropButton));
+
+  function drawStore() {
+    storing.hidden = !app.features.user;
+    if (storing.hidden) return;
+    const { user } = app;
+    const has = !!app.unit?.stored;
+    say(storeState, has ? `Stored: ${user?.name || 'a program without a name'}${user ? `, ${user.instructions} instructions, ${user.bytes} of ${SIZE} bytes` : ''}. ${app.program === USER_PROGRAM ? 'It runs now.' : 'It does not run now.'}`
+      : 'None is stored. The unit can keep one program of your own next to its five; it needs no computer to play it.');
+    const form = good() ? storedForm(compiled, startNow()) : null;
+    const m = form && measure(form.words, form.start);
+    say(storeSize, !m ? 'The program on this page has errors, so it cannot be stored.' : m.problems.length ? `The program on this page cannot be stored: ${m.problems.join('; ')}.`
+        : `The program on this page takes ${m.bytes} of ${SIZE} bytes${form?.dropped ? `, without the ${form.dropped} reads that only earlier builds need` : ''}.${app.installed ? ' Remove the program that starts at power-on first: it lies in the same place.' : ''}`);
+    const ready = !!app.unit && !app.busy && !app.needsRepair && !app.elsewhere && !app.installed && !app.leftOver;
+    storeButton.disabled = !ready || !m || m.problems.length > 0;
+    selectButton.disabled = !app.unit || app.busy || app.program === USER_PROGRAM;
+    openStored.disabled = !app.unit || app.busy;
+    dropButton.disabled = !ready;
+    for (const b of [selectButton, openStored, dropButton]) b.hidden = !has;
+  }
+
   // ---- at power-on
   const installState = h('p', {});
   const installButton = h('button', { type: 'button', class: 'btn', onclick: async () => {
@@ -330,6 +414,7 @@ export function build(app, scope) {
     const now = compiled;
     const differs = powerOnDifferences(now).length;
     if (!await confirmDialog({ title: `Start "${now.name}" at every power-on?`, yes: 'Install', danger: true, text: h('div', {}, h('p', {}, upload.INSTALL_WARNING),
+      app.features.user ? h('p', {}, 'Program 5 lies in the same place and cannot be used meanwhile. For most programs "Store in the unit" above is the better way: it leaves the setups alone and keeps the starting values.') : null,
       differs ? h('p', {}, `${differs} of its ${now.start.size} slots start with another value than in the package.`) : null) })) return;
     const replaceKept = !app.installed && app.hasBackup;
     if (replaceKept && !await confirmDialog({ title: 'Replace the setups this browser keeps?', yes: 'Replace them', danger: true,
@@ -388,13 +473,15 @@ export function build(app, scope) {
       b.hidden = b === restoreFile[0] ? app.installed : !app.installed;
       b.disabled = !ready;
     }
+    drawStore();
     saveBackup.hidden = !app.hasBackup;
     say(installState, app.installed ? 'A program is installed: it starts with the unit, and the eight setups are out of the unit until you remove it.'
       : 'A program can stay in the unit and start by itself. It takes the place of the eight setups for as long as it is installed.');
   }
 
   scope.watch(() => {
-    buttons();
+    if (safe !== app.features.user) report();
+    else buttons();
     drawRunning();
   });
   app.addEventListener('notice', () => { if (visible) scope.update(); });
@@ -402,7 +489,7 @@ export function build(app, scope) {
   take(newPackage('Untitled', ''));
 
   const el = h('div', { class: 'view lab' },
-    h('p', { class: 'lab-intro' }, h('strong', {}, 'Experimental. '), 'Run a program of your own on the unit\'s audio DSP in place of the 303. A bad program can be loud or silent; switching the unit off and on always brings the 303 back, unless you install it below. ',
+    h('p', { class: 'lab-intro' }, h('strong', {}, 'Experimental. '), 'Run a program of your own on the unit\'s audio DSP in place of the 303. A bad program can be loud or silent; switching the unit off and on brings the 303 back, unless the program is installed below, or stored as program 5 and named by setup 0. ',
       h('a', { href: LINKS.dspFormat, target: '_blank', rel: 'noopener' }, 'How programs are written')),
     h('div', { class: 'lab-cols' },
       h('section', { class: 'group lab-edit' }, h('h3', {}, 'Program'), h('div', { class: 'buttons' }, examples,
@@ -419,6 +506,7 @@ export function build(app, scope) {
       h('div', { class: 'lab-side' },
         h('section', { class: 'group' }, h('h3', {}, 'Check'), summary, findings),
         h('section', { class: 'group' }, h('h3', {}, 'On the unit', badge('lab')), h('div', { class: 'buttons' }, runButton, backButton), running),
+        storing,
         h('section', { class: 'group' }, h('h3', {}, 'Start at power-on', badge('install')), installState, h('div', { class: 'buttons' }, installButton, saveBackup, removeButton, removeFile, restoreFile)))));
   return { el, show: (on) => {
     visible = on;

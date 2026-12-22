@@ -1,17 +1,19 @@
 // @ts-check
 /** Browser half of the DSP tests; test_dsp.py runs it. Each test throws when it fails. */
 import { AsmError, assemble, disassembleProgram, disassembleWord, encodeWord, fromBytes, toBytes } from '../../js/dsp/asm.js';
-import { checkProgram } from '../../js/dsp/check.js';
+import { checkProgram, surelyRead } from '../../js/dsp/check.js';
 import { FULL, formatValue, fraction, toWord } from '../../js/dsp/coef.js';
-import { LIVE_SLOTS, POWER_ON, firmwarePitch } from '../../js/dsp/firmware.js';
+import { LIVE_SLOTS, POWER_ON, POWER_ON_SLOTS, firmwarePitch } from '../../js/dsp/firmware.js';
 import { OPS } from '../../js/dsp/optable.js';
 import { addReads, compilePackage, controlPosition, controlValue, controlWord, firmwareEffects, newPackage, noteWrites, packageToJson, parsePackage, powerOnDifferences } from '../../js/dsp/package.js';
+import { readStoredPackage, removeStored, storeProgram, storedForm } from '../../js/dsp/store.js';
 import * as U from '../../js/dsp/upload.js';
 import { createDemoPort } from '../../js/demo/demo.js';
 import { DspChip } from '../../js/demo/dsp.js';
 import { Machine } from '../../js/demo/machine.js';
 import { Unit } from '../../js/unit.js';
 import * as wire from '../../js/wire.js';
+import * as S from '../../js/stored.js';
 import { FakeStore, FakeUnit } from './fake-unit.js';
 
 /** @type {{name: string, fn: (g: any) => any}[]} */
@@ -95,6 +97,8 @@ test('the firmware\'s own programs pass the check, with the slots the firmware b
     eq(r.errors, [], p.name);
     eq(r.warnings, [], p.name);
     eq(r.reads, p.reads, p.name);
+    eq(r.sure, p.reads.filter((/** @type {number} */ s) => r.sure.includes(s)), `${p.name}: surely read`);
+    if (!p.name.startsWith('boot')) ok(r.sure.length > 0.9 * p.reads.length, `${p.name}: ${r.sure.length} of ${p.reads.length}`);
   }
 });
 test('the check finds what stops a unit from answering', () => {
@@ -114,6 +118,16 @@ test('the check finds what stops a unit from answering', () => {
   eq(codes(check(prog('rptk ff\nnop')).errors), ['too-long']);
   const bad = check(prog('lacc c(10)\nidle')).errors[0];
   eq([bad.code, bad.index, bad.line], ['idle', 1, 4]);
+});
+test('what the firmware counts as read, by its own rules', () => {
+  const sure = (/** @type {string} */ src) => [...surelyRead(assemble(SETUP + src + '\nidle').words.slice(2))];
+  eq(sure('lacc c(10)\nsacc c(11)\nmpy c(12),a\nlcak 20\nmac d*+,c*+\nmac d*+,c*'), [0x10, 0x12, 0x20, 0x21]);
+  eq(sure('lacc c(10)\nbnz 03\nlacc c(11)\nlacc c(12)'), [0x10], 'nothing behind a branch');
+  eq(sure('lcak 20\nrptk 03\nmac d*+,c*+\nlacc c*\nlacc c(11)\nlcak 13\nlacc c*'), [0x11, 0x13], 'no c* after an rptk until the next lcak');
+  eq(sure('lcak 20\nlacc c(10)\nlcaa\nlacc c*\nlcak 22\nlacc c*'), [0x10, 0x22], 'nor after an lcaa');
+  eq(sure('lacc c*\nlacc c(14)'), [0x14], 'a pointer nobody has set');
+  const c = compilePackage(newPackage('T', prog('lacc c(20)\nbnz 04\nlacc c(10)\nnop\nlacc c(11)')));
+  ok(c.warnings.some((w) => w.code === 'late' && /c\(10\) c\(11\) only/.test(w.message)), JSON.stringify(c.warnings));
 });
 test('the check warns about timing and pointers', () => {
   eq(codes(check(prog('lacc c(10)\nmpy c(11),a\nadd c(16),m')).warnings), ['early']);
@@ -567,6 +581,139 @@ test('a backup file does not cost another unit its kept setups', async (g) => {
   eq(U.pendingRepair(o), kept, 'the other unit\'s');
   await U.repair(a, undefined, { ...o, backup: kept });
   eq(U.pendingRepair(o), null, 'its own goes');
+});
+// ---- program 5
+const owner = () => { const unit = new FakeUnit(3, 7), storage = new FakeStore(); return { unit, o: { storage }, before: unit.ee.slice() }; };
+/** @param {any} c */
+const asStored = (c) => { const { words, start } = storedForm(c); return { name: 'SAW', words, start }; };
+test('a program is stored as number 5, read back and taken away', async (g) => {
+  const { unit, o, before } = owner();
+  const c = saw(g);
+  /** @type {string[]} */
+  const phases = [];
+  const r = await storeProgram(unit, asStored(c), (p) => { if (phases.at(-1) !== p.phase) phases.push(p.phase); ok(p.done <= p.total, 'progress past its end'); }, o);
+  eq([r.name, phases], ['SAW', ['check', 'backup', 'write', 'verify', 'done']]);
+  same(unit.ee.slice(S.BASE, S.BASE + r.bytes), S.build('SAW', asStored(c).words, asStored(c).start), 'the bytes');
+  same(unit.ee.slice(0, S.BASE), before.slice(0, S.BASE), 'the setups');
+  same(unit.ee.slice(S.BASE + r.bytes), before.slice(S.BASE + r.bytes), 'what follows');
+  ok(unit.checks <= 1, `${unit.checks} checks of the whole`);
+  const back = compilePackage(await readStoredPackage(unit));
+  eq([back.errors, back.words, back.name], [[], asStored(c).words, 'SAW']);
+  eq([...back.start].sort((a, b) => a[0] - b[0]).filter((x) => x[1]), [...asStored(c).start].sort((a, b) => a[0] - b[0]).filter((x) => x[1]), 'its values');
+  // over it, for a moment, an upload; and a program that starts at power-on, which has to go first
+  const kept = unit.ee.slice();
+  await U.uploadProgram(unit, c, undefined, o);
+  same(unit.ee, kept, 'after an upload');
+  ok(unit.stored && unit.checks <= 4, `${unit.checks} checks`);
+  await U.installAtPowerOn(unit, c, undefined, { ...o, confirmed: true });
+  await fails(storeProgram(unit, asStored(c), undefined, o), 'installed');
+  await U.uninstall(unit, undefined, o);
+  same(unit.ee, kept, 'after an installation');
+  await removeStored(unit, o);
+  eq([unit.stored, await readStoredPackage(unit)], [false, null]);
+  same(unit.ee.slice(0, S.BASE), before.slice(0, S.BASE), 'the setups at the end');
+});
+test('a store that breaks off leaves the program before it, or none', async (g) => {
+  const c = saw(g);
+  const old = S.build('OLD', c.words, [[0x45, 5]]);
+  const whole = owner();
+  whole.unit.ee.set(old, S.BASE);
+  await storeProgram(whole.unit, asStored(c), undefined, whole.o);
+  const total = whole.unit.calls;
+  for (let at = 3; at < total; at += 9) {
+    const { unit, o } = owner();
+    unit.ee.set(old, S.BASE);
+    const before = unit.ee.slice();
+    unit.dieAt = at;
+    const e = await fails(storeProgram(unit, asStored(c), undefined, o), 'link');
+    unit.dieAt = Infinity;
+    const [name, says] = [unit.stored && S.head(unit.ee.slice(S.BASE))?.name, /no program 5 now/.test(e.message)];
+    ok(!says || name === false || name === 'SAW', `at ${at}: ${name} ${e.message}`);
+    if (name !== 'SAW') eq(says, name === false, `at ${at}: ${e.message}`);
+    same(unit.ee.slice(0, S.BASE), before.slice(0, S.BASE), `the setups at ${at}`);
+    same(unit.ee.slice(S.END), before.slice(S.END), `the settings at ${at}`);
+  }
+  // one lost answer, a cancelled one: the old one is back
+  for (const how of ['lost', 'cancelled']) {
+    const { unit, o } = owner();
+    unit.ee.set(old, S.BASE);
+    const before = unit.ee.slice();
+    const stop = new AbortController();
+    const poke = unit.poke.bind(unit);
+    let n = 0;
+    unit.poke = async (s, a, b) => {
+      if (n++ === 20) { if (how === 'lost') throw new Error('no answer'); stop.abort(); }
+      return poke(s, a, b);
+    };
+    const e = await fails(storeProgram(unit, asStored(c), undefined, { ...o, signal: stop.signal }), how === 'lost' ? 'link' : 'cancelled');
+    same(unit.ee, before, how);
+    ok(/before is back/.test(e.message), e.message);
+  }
+  // a worn byte is written again
+  const { unit, o } = owner();
+  unit.garbleAt = 7;
+  await storeProgram(unit, asStored(c), undefined, o);
+  ok(unit.stored, 'stored in spite of it');
+});
+test('what cannot be stored is refused before anything is written', async (g) => {
+  const c = saw(g);
+  const long = compilePackage({ ...newPackage('T', prog('nop\n'.repeat(210) + 'lacc c(10)')) });
+  for (const [code, change] of /** @type {[string, (x: any) => any][]} */ ([
+    ['old-build', (x) => { x.unit = new FakeUnit(3); }], ['bad-program', (x) => { x.p = asStored(long); }],
+    ['wrong-firmware', (x) => { x.unit.id = 'DSP1000P fw 2.00 b0'; }], ['pending-backup', (x) => { x.o.storage.setItem(U.KEYS.pending, '{}'); }]])) {
+    const x = { ...owner(), p: asStored(c) };
+    change(x);
+    await fails(storeProgram(x.unit, x.p, undefined, x.o), code);
+    eq(x.unit.eeWritten, 0, code);
+  }
+  // back to program 5 only while there is one
+  const { unit, o } = owner();
+  await storeProgram(unit, asStored(c), undefined, o);
+  unit.ram[0x79] = 5;
+  await U.uploadProgram(unit, c, undefined, o);
+  eq(await U.returnToFirmware(unit, o), { prog: 5, soundKept: true });
+  await U.uploadProgram(unit, c, undefined, o);
+  await removeStored(unit, o);
+  eq((await U.returnToFirmware(unit, o)).prog, 0);
+});
+test('the stored form leaves out the reads for earlier builds, and nothing else', (g) => {
+  const src = prog('lacc c(10)\nbgz @x\nnop\nx: sacd d(00)\nbnz @out\nmpy c(11),a').replace('bioz', 'out: bioz');
+  const plain = compilePackage(newPackage('T', src));
+  const padded = compilePackage(newPackage('T', addReads(src, plain.missing)));
+  eq([plain.errors, padded.errors], [[], []]);
+  eq(storedForm(padded), { words: plain.words, start: storedForm(padded).start, dropped: plain.missing.length });
+  eq(storedForm(plain).words, plain.words, 'nothing to drop');
+  // with number targets, and values for a slot that is only read
+  const c = compilePackage({ ...newPackage('T', prog('lacc c(10)\nbnz 04\nsacc c(12)\nlacc c(20)\nlacc c(21)').replace('04', '05')), coefs: { '0x20': 0.5, '0x10': 0.25 } });
+  eq(c.errors, []);
+  const f = storedForm(c);
+  eq([disassembleProgram(f.words).split('\n').slice(2, 6), [...f.start.keys()], f.dropped], [['lacc c(10)', 'bnz 03', 'sacc c(12)', 'bioz 07'], [0x10], 2]);
+  for (const text of Object.values(g.packages)) eq(checkProgram(storedForm(compilePackage(parsePackage(/** @type {string} */ (text)))).words).errors, []);
+});
+test('the examples fit into the unit, and what they read is found', (g) => {
+  const out = [];
+  for (const [name, text] of Object.entries(g.packages)) {
+    const c = compilePackage(parsePackage(/** @type {string} */ (text)));
+    const f = storedForm(c);
+    const { bytes, problems } = S.measure(f.words, f.start);
+    eq(problems, [], name);
+    out.push(`${name.replace('.json', '')} ${bytes}`);
+    eq(LIVE_SLOTS.filter((s) => !c.check.sure.includes(s)), [], name);
+  }
+  return out.join(', ');
+});
+test('what the firmware writes at a start with its autoload is the table POWER_ON', async () => {
+  const image = new Uint8Array(await (await fetch(new URL('../../assets/firmware-3.03-plain.bin', import.meta.url))).arrayBuffer());
+  const c = compilePackage(newPackage('T', addReads(prog('nop'), POWER_ON_SLOTS)));
+  eq(c.errors, []);
+  const ee = new Uint8Array(1024).fill(0xFF);
+  ee.set([1, 0, 3, 3], 0x3E8);
+  ee.set(toBytes(c.words, 258));
+  ee[0x3F8] = 0xA3;
+  const m = new Machine(image, ee);
+  m.runMs(1500);
+  eq(m.board.iram[0x79], 0);
+  eq(POWER_ON_SLOTS.map((s) => [s.toString(16), (m.chip.c[s] >>> 0).toString(16)]), POWER_ON_SLOTS.map((s) => [s.toString(16), (POWER_ON.get(s) ?? 0).toString(16)]));
 });
 test('playing from the page', async (g) => {
   const { unit } = setup();
