@@ -1,7 +1,6 @@
 /** Modulation: the two LFOs, with a picture of what they do to their target. @module ui/views/modulation */
-import { LFO_SHAPES, LFO_SYNC, LFO_TARGETS, PROGRAMS, curves, fmtHz, optionOf } from '../../params.js';
+import { LFO_SHAPES, LFO_SYNC, LFO_TARGETS, curves, fmtHz, optionOf } from '../../params.js';
 import { Knob, menu, segmented } from '../controls.js';
-import { programList } from '../app.js';
 import { badge } from '../status.js';
 import { h, s, say } from '../dom.js';
 
@@ -79,7 +78,8 @@ function lfo(app, scope, n) {
     target.show(LFO_TARGETS.indexOf(option));
     target.items.forEach((e, i) => {
       const { label, programs } = LFO_TARGETS[i];
-      say(e, label + (programs.includes(app.program) ? '' : ` (program${programs.length > 1 ? 's' : ''} ${programList(programs)})`));
+      const words = app.programWords(programs);
+      say(e, label + (programs.includes(app.program) ? '' : ` (program${/\D/.test(words) ? 's' : ''} ${words})`));
     });
     const blocked = app.reason(id('Depth'));
     for (const w of [shape, mode, rate, length, depth, target]) w.disable(!!blocked);
@@ -94,7 +94,7 @@ function lfo(app, scope, n) {
     say(high, param ? param.format(127) : '');
     say(low, param ? param.format(0) : '');
     const name = option.label.toLowerCase();
-    say(words, blocked ?? (!param ? `${option.label} does nothing in program ${app.program} (${PROGRAMS[app.program].name}).`
+    say(words, blocked ?? (!param ? `${option.label} does nothing in program ${app.program} (${app.programName(app.program)}).`
       : param.id === 'delayTime' && app.reason('delayTime') ? 'The delay time is tied to the tempo, so the LFO does not move it.'
         : !vDepth ? `Off. The ${name} stays at ${param.format(at)}.`
           : `The ${name} moves between ${param.format(clip(at - vDepth))} and ${param.format(clip(at + vDepth))}, around ${param.format(at)}.`));

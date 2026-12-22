@@ -1,6 +1,6 @@
 /** Setups: the unit's eight slots. Names and files are the page's own: the unit stores no names. @module ui/views/setups */
-import { PROGRAMS, curves, fmtHz, paramById } from '../../params.js';
-import { SETUP_LENGTH, SLOTS, parseSetup } from '../../setup.js';
+import { KITS, NO_FEATURES, PROGRAMS, USER_PROGRAM, curves, fmtHz, kitOf, paramById } from '../../params.js';
+import { SETUP_LENGTH, SLOTS, parseSetup, tooNew } from '../../setup.js';
 import { badge } from '../status.js';
 import { confirmDialog, download, fileName, fill, h, openButton, toast } from '../dom.js';
 
@@ -49,14 +49,15 @@ const names = {
   },
 };
 
-/** What is in a setup, as [heading, text] pairs. @param {import('../../setup.js').Setup} setup */
-function contents({ program, values: v }) {
+/** What is in a setup, as [heading, text] pairs. @param {import('../../setup.js').Setup} setup @param {import('../app.js').App} app */
+function contents({ program, values: v }, app) {
   const p = PROGRAMS[program];
   const says = (id) => paramById(id).format(v[id]);
   const pattern = (random, builtIn) => (v[random] ? `random #${v[random]}` : `built-in ${v[builtIn]}`);
   const lfos = [1, 2].filter((n) => v[`lfo${n}Depth`]).map((n) => `${n}: ${says(`lfo${n}Target`).toLowerCase()}`);
   return /** @type {[string, string][]} */ ([
-    ['Program', `${program}: ${p.name}`],
+    ['Program', program === USER_PROGRAM ? `5: ${app.unit?.stored ? `${app.programName(program)}, as it is stored` : 'none is stored, so program 0 comes instead'}` : `${program}: ${p.name.replace(/ \+ 606$/, '')}`],
+    p.kit === '606' && ['Kit', KITS[/** @type {import('../../params.js').Kit} */ (kitOf(program, v.drumBox > 0, app.features))]],
     ['Tempo', says('tempo')],
     p.bass && ['Bass', pattern('bassRandom', 'bassPattern')],
     p.kit && ['Drums', pattern('drumRandom', 'drumPattern')],
@@ -104,11 +105,14 @@ export function build(app) {
     h('p', {}, 'A DSP program is installed where the unit keeps its setups. Remove it in the DSP lab, under "Start at power-on", and they come back.'));
   const el = h('div', { class: 'view setups' }, h('section', { class: 'group' },
     h('h3', {}, 'Setups in the unit', badge('setups'), h('span', { class: 'group-why quiet' }, 'Slot 0 is the power-on sound.')), grid, blocked, all, power,
-    h('p', { class: 'hint' }, 'A setup keeps the program and all 303, sequencer and LFO settings. It does not keep the drum controls and pans, FX mode or the MIDI channels. ',
+    h('p', { class: 'hint' }, 'A setup keeps the program, the kit of programs 1 and 3, and all 303, sequencer and LFO settings. A setup with program 5 brings that program back as it is stored. A setup does not keep the drum controls and pans, FX mode or the MIDI channels. ',
       'Names are kept in this browser and in files; the unit stores none. The slots use memory where the original firmware kept its presets: back those up before the first save if you may want them again.')));
 
+  /** There is a setup, if only for a later build. @param {import('../../unit.js').Slot | undefined} x */
+  const filled = (x) => !!x && (x.ok || !!x.newer);
+
   /** The other slots with the same sound. @param {number} slot @param {Uint8Array} bytes */
-  const twins = (slot, bytes) => (slots ?? []).filter((x) => x.slot !== slot && x.ok && toHex(x.bytes) === toHex(bytes)).map((x) => x.slot);
+  const twins = (slot, bytes) => (slots ?? []).filter((x) => x.slot !== slot && filled(x) && toHex(x.bytes) === toHex(bytes)).map((x) => x.slot);
 
   const setups = () => /** @type {import('../../unit.js').Unit} */ (app.unit).setups;
 
@@ -138,8 +142,8 @@ export function build(app) {
 
   async function save(slot) {
     const old = slots?.[slot];
-    const name = old?.ok ? names.get(slot, old.bytes) : '';
-    if (old?.ok && !await confirmDialog({ title: `Overwrite setup ${slot}?`, yes: 'Overwrite', danger: true,
+    const name = filled(old) ? names.get(slot, old.bytes) : '';
+    if (filled(old) && !await confirmDialog({ title: `Overwrite setup ${slot}?`, yes: 'Overwrite', danger: true,
       text: `${name ? `"${name}"` : `The setup in slot ${slot}`} will be replaced by the sound the unit has now.` })) return;
     await work(async () => {
       const saved = await setups().save(slot);
@@ -168,6 +172,10 @@ export function build(app) {
     try {
       const list = readSetupFile(text);
       check(list);
+      for (const x of list) {
+        const why = tooNew(parseSetup(x.bytes), app.unit?.features ?? NO_FEATURES);
+        if (why) throw new Error(`This unit cannot use ${list.length > 1 ? `setup ${x.slot} of the file` : 'the setup in the file'}. ${why} Nothing was written.`);
+      }
       return list;
     } catch (e) {
       toast(String(/** @type {Error} */ (e).message), 'error');
@@ -180,7 +188,7 @@ export function build(app) {
     const list = open(text, (l) => { if (l.length > 1) throw new Error('This file holds several setups. Use "Upload all" for it.'); });
     if (!list) return;
     const [{ bytes, name }] = list;
-    if (slots?.[slot]?.ok && !await confirmDialog({ title: `Overwrite setup ${slot}?`, yes: 'Overwrite', danger: true,
+    if (filled(slots?.[slot]) && !await confirmDialog({ title: `Overwrite setup ${slot}?`, yes: 'Overwrite', danger: true,
       text: `The setup in slot ${slot} will be replaced by ${name ? `"${name}"` : 'the one in the file'}.` })) return;
     await work(async () => {
       await setups().import(slot, bytes);
@@ -193,7 +201,7 @@ export function build(app) {
   async function uploadAll(text) {
     const list = open(text, (l) => { if (l.some((x) => x.slot === null)) throw new Error('This file does not name a slot. Use "Upload" on the slot you want.'); });
     if (!list) return;
-    const used = list.filter((x) => slots?.[/** @type {number} */ (x.slot)]?.ok).map((x) => x.slot);
+    const used = list.filter((x) => filled(slots?.[/** @type {number} */ (x.slot)])).map((x) => x.slot);
     const s = list.length > 1 ? 's' : '';
     if (!await confirmDialog({ title: `Write ${list.length} setup${s}?`, yes: 'Write', danger: used.length > 0,
       text: `The file fills slot${s} ${list.map((x) => x.slot).join(', ')}. ${used.length ? `Overwritten: ${used.join(', ')}.` : 'Nothing is overwritten.'} Other slots stay as they are.` })) return;
@@ -215,17 +223,18 @@ export function build(app) {
     const x = slots?.[i];
     const off = busy || app.busy || !x;
     const button = (text, onclick, kind = '') => h('button', { type: 'button', class: `btn small ${kind}`, disabled: off, onclick }, text);
-    const title = x?.ok
+    const has = filled(x);
+    const title = has
       ? h('input', { class: 'slot-name', value: names.get(i, x.bytes), placeholder: 'Name', maxlength: NAME_LENGTH, 'aria-label': `Name of setup ${i}`,
         onchange: (e) => names.set(i, x.bytes, e.target.value, twins(i, x.bytes)), onkeydown: (e) => { if (e.key === 'Enter') e.target.blur(); } })
       : h('span', { class: 'slot-name' }, x ? 'Empty' : 'Reading');
-    return h('article', { class: `slot${x?.ok ? ' used' : ''}`, 'data-slot': i, 'aria-label': `Setup ${i}` },
+    return h('article', { class: `slot${has ? ' used' : ''}`, 'data-slot': i, 'aria-label': `Setup ${i}` },
       h('div', { class: 'slot-head' }, h('span', { class: 'slot-number' }, String(i)), title, i === 0 && h('span', { class: 'power-on' }, 'power-on')),
-      x?.ok ? h('dl', {}, contents(x).map(([k, t]) => [h('dt', {}, k), h('dd', {}, t)]))
-        : h('p', { class: 'slot-empty' }, !x ? '' : i ? 'Save the present sound here, or upload a file.' : 'The unit starts with its default sound.'),
+      x?.ok ? h('dl', {}, contents(x, app).map(([k, t]) => [h('dt', {}, k), h('dd', {}, t)]))
+        : h('p', { class: 'slot-empty' }, !x ? '' : x.newer ? `This unit takes the slot for empty. ${x.newer}` : i ? 'Save the present sound here, or upload a file.' : 'The unit starts with its default sound.'),
       h('div', { class: 'buttons' }, x?.ok && button('Load', () => load(i), 'primary'), button('Save here', () => save(i)),
-        x?.ok && button('Download', () => download(`setup-${fileName(names.get(i, x.bytes) || String(i))}.json`, file({ format: ONE, version: 1, ...entry(x) }))),
-        openButton('Upload', (text) => upload(text, i), { class: 'btn small', disabled: off }), x?.ok && button('Erase', () => erase(i))));
+        has && button('Download', () => download(`setup-${fileName(names.get(i, x.bytes) || String(i))}.json`, file({ format: ONE, version: 1, ...entry(x) }))),
+        openButton('Upload', (text) => upload(text, i), { class: 'btn small', disabled: off }), has && button('Erase', () => erase(i))));
   }
 
   /** The button that had the focus before the cards were made anew: its slot (null: below the cards) and its text.
@@ -258,7 +267,7 @@ export function build(app) {
     grid.hidden = all.hidden = app.installed;
     blocked.hidden = !app.installed;
     fill(grid, Array.from({ length: SLOTS }, (_, i) => card(i)));
-    const used = (slots ?? []).filter((x) => x.ok);
+    const used = (slots ?? []).filter(filled);
     const off = busy || app.busy || !slots;
     fill(all, h('button', { type: 'button', class: 'btn', disabled: off || !used.length,
       onclick: () => download('setups.json', file({ format: ALL, version: 1, setups: used.map(entry) })) }, 'Download all'),

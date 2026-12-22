@@ -1,11 +1,12 @@
 /** The bar at the top, the screen to connect from, and the notices under the bar. @module ui/connect */
 import * as midi from '../webmidi.js';
-import { PROGRAMS } from '../params.js';
+import { packageToJson } from '../dsp/package.js';
+import { discardStore, displacedPackage, putBackStored } from '../dsp/store.js';
 import * as upload from '../dsp/upload.js';
 import { App } from './app.js';
 import { LINKS } from './links.js';
 import { BUILD_NOTE, badge } from './status.js';
-import { confirmDialog, download, fill, h, letGo, openButton, progressDialog, say, toast } from './dom.js';
+import { confirmDialog, download, fileName, fill, h, letGo, openButton, progressDialog, say, toast } from './dom.js';
 
 /** @param {App} app @param {Element} host */
 export function buildBar(app, host) {
@@ -44,8 +45,8 @@ export function buildBar(app, host) {
     for (const e of [info, quiet, leave]) e.hidden = !on;
     sound.hidden = !on || !app.demo;
     if (!on) return;
-    say(about, `Firmware ${unit.firmware?.version} build ${unit.firmware?.build}`);
-    say(program, app.lab ? `DSP lab: ${app.lab.name}` : `Program ${app.program}: ${PROGRAMS[app.program].name}`);
+    say(about, `Firmware ${unit.firmware?.version} build ${unit.firmware?.build}${unit.firmware?.build === 3 && !unit.features.calm ? ', an early one' : ''}`);
+    say(program, app.lab ? `DSP lab: ${app.lab.name}` : `Program ${app.program}: ${app.programName(app.program)}`);
     program.classList.toggle('lab', !!app.lab);
     if (document.activeElement !== ch303.select) ch303.select.value = String(unit.settings.ch303);
     if (document.activeElement !== chDrum.select) chDrum.select.value = String(unit.settings.drum);
@@ -73,7 +74,7 @@ function when(b) {
 
 /** Ask before setups go into a unit that they do not seem to come from. @param {{time: string, program: string}} b @returns {Promise<boolean>} */
 export const confirmOtherUnit = (b) => confirmDialog({ title: 'Put these setups into this unit?', yes: 'Overwrite the setups', danger: true,
-  text: `What this unit holds does not go with the backup of ${when(b)} (kept for the program "${b.program || 'unknown'}"). It may be from another unit, or this one was changed since. All eight setups in this unit will be replaced.` });
+  text: `What this unit holds does not go with the backup of ${when(b)} (kept for the program "${b.program || 'unknown'}"). It may be from another unit, or this one was changed since. All eight setups in this unit will be replaced. A program 5 that is stored in it stays.` });
 
 /** What needs the person's attention, while it does. @param {App} app @param {Element} host */
 export function buildNotices(app, host) {
@@ -86,21 +87,22 @@ export function buildNotices(app, host) {
     if (!unit.linked && !app.busy) out.push({ kind: 'bad', text: 'The unit does not answer. The page goes on trying: check that it is on and that both MIDI cables are in.' });
     if (app.elsewhere) out.push({ kind: 'info', text: 'Another tab of this page is working with the setups of a unit. The DSP lab waits until it is done.' });
     /** Put setups back; if they do not seem to come from this unit, ask first.
-     *  @param {(unit: any, progress: (p: any) => void, o: any) => Promise<any>} job @param {{time: string, program: string}} b */
-    const putBack = (job, b) => app.run(async () => {
+     *  @param {(unit: any, progress: (p: any) => void, o: any) => Promise<any>} job @param {() => Promise<boolean>} ask
+     *  @param {string} [title] @param {string} [done] */
+    const putBack = (job, ask, title = 'Putting the setups back', done = 'The setups are back') => app.run(async () => {
       const attempt = async (confirmed) => {
-        const dialog = progressDialog('Putting the setups back');
+        const dialog = progressDialog(title);
         try {
           await app.alone(async (u) => {
             try {
               if (await job(u, (p) => dialog.set(p.total ? p.done / p.total : 0, p.text), { ...app.labOptions, confirmed }) === false) {
-                throw new Error('This browser has no setups to put back: nothing was written. Use a backup file.');
+                throw new Error(job === putBackStored ? 'This browser has nothing to put back.' : 'This browser has no setups to put back: nothing was written. Use a backup file.');
               }
             } finally {
               if (app.unit === u) await app.readKept(u);
             }
           });
-          toast('The setups are back');
+          toast(done);
         } finally {
           dialog.close();
           app._emit('notice');
@@ -112,21 +114,21 @@ export function buildNotices(app, host) {
         await attempt(false);
       } catch (e) {
         if (/** @type {any} */ (e).code !== 'other-unit') throw e;
-        if (await confirmOtherUnit(b)) await attempt(true);
+        if (await ask()) await attempt(true);
       }
     });
     if (app.needsRepair && app.pending && !app.busy) {
       const { pending } = app;
       const fromFile = openButton('From a backup file', (text) => app.run(async () => {
         const backup = upload.backupFromText(text);
-        await putBack((u, progress, o) => upload.repair(u, progress, { ...o, backup }), backup);
+        await putBack((u, progress, o) => upload.repair(u, progress, { ...o, backup }), () => confirmOtherUnit(backup));
       }), { class: 'btn small' });
       const whose = pending.program && `${when(pending)}, while "${pending.program}" was going in or out`;
       out.push({ kind: 'bad', text: pending.damaged ? 'A job in the DSP lab broke off before the setups were back in the unit, and the backup this browser kept is damaged. A backup file can still help.'
         : pending.belongs ? `A job in the DSP lab broke off before the setups were back in the unit (${whose}). This browser still has them. Do not store setups on the unit before they are back.`
           : `This browser keeps setups from a job in the DSP lab that broke off (${whose}). They do not seem to come from this unit: if you have several, connect the other one.`,
       actions: [
-        !pending.damaged && button(pending.belongs ? 'Put the setups back' : 'Put them into this unit', () => putBack(upload.repair, pending)), fromFile,
+        !pending.damaged && button(pending.belongs ? 'Put the setups back' : 'Put them into this unit', () => putBack(upload.repair, () => confirmOtherUnit(pending))), fromFile,
         button('Forget them', () => app.run(async () => {
           if (!await confirmDialog({ title: 'Forget the kept setups?', text: 'The backup in this browser is deleted. Slots that were overwritten stay as they are.', yes: 'Forget', danger: true })) return;
           await upload.discardPending(app.labOptions);
@@ -138,11 +140,29 @@ export function buildNotices(app, host) {
     if (app.leftOver && !app.busy) {
       const { leftOver } = app;
       out.push({ kind: 'bad', text: `The setups of this unit are still only in this browser: they were set aside for the program "${leftOver.program}" (${when(leftOver)}), which is no longer installed.`, actions: [
-        button('Put the setups back', () => putBack(upload.uninstall, leftOver)),
+        button('Put the setups back', () => putBack(upload.uninstall, () => confirmOtherUnit(leftOver))),
         button('Save them as a file', () => download('setups-backup.json', upload.backupToText(leftOver))),
         button('Forget them', () => app.run(async () => {
           if (!await confirmDialog({ title: 'Forget the kept setups?', text: 'The backup in this browser is deleted. The unit stays as it is.', yes: 'Forget', danger: true })) return;
           await upload.discardInstalled(app.labOptions);
+          await app.readKept(unit);
+          app._emit('notice');
+          app.changed();
+        }))] });
+    }
+    if (app.displaced && app.features.user && !app.installed && !app.needsRepair && !app.busy) {
+      const { kept, belongs, complete, broken } = app.displaced;
+      const old = displacedPackage(kept);
+      const what = old ? `The program that was there before, "${old.name}",` : 'What was there before';
+      out.push({ kind: 'bad', text: `Storing "${kept.program}" as program 5 broke off (${when(kept)}). ${what} is still in this browser. ${complete ? 'The new program is in the unit, whole.'
+        : belongs ? 'It is not in the unit any more.' : 'It does not seem to come from this unit: if you have several, connect the other one.'}${broken.length ? ` Setup ${broken.join(' and ')} was damaged on the way; "Put it back" repairs that too.` : ''}`, actions: [
+        button(belongs ? 'Put it back' : 'Put it into this unit', () => putBack(putBackStored, () => confirmDialog({ title: 'Put it into this unit?', yes: 'Overwrite program 5', danger: true,
+          text: 'What this unit holds does not go with it: it may be from another unit, or this one was changed since. A program 5 in this unit will be lost. The setups stay.' }),
+        'Putting back what was there', old ? `"${old.name}" is back as program 5` : 'What was there before is back')),
+        old && button('Save it as a file', () => download(`${fileName(old.name)}.json`, packageToJson(old))),
+        button('Forget it', () => app.run(async () => {
+          if (!await confirmDialog({ title: 'Forget what was stored before?', text: 'The copy in this browser is deleted. The unit stays as it is.', yes: 'Forget', danger: true })) return;
+          await discardStore(app.labOptions);
           await app.readKept(unit);
           app._emit('notice');
           app.changed();

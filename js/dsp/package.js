@@ -41,7 +41,8 @@ export const VERSION = 1;
  * @property {number[]} lines                   source line of each word
  * @property {import('./check.js').CheckResult} check
  * @property {Map<number, number>} start        slot -> starting word, for every slot the program uses
- * @property {number[]} missing                 slots the firmware writes and the program does not read: each such write spoils the next one
+ * @property {number[]} missing                 slots the firmware writes and the program does not read: builds without program 5 write them all the
+ *   same, and each such write spoils the next one
  * @property {number[]} missingAtPowerOn        the same for the further slots it writes when the program starts at power-on
  * @property {Control[]} controls
  * @property {Partial<Record<NoteRole, number[]>>} midi
@@ -268,11 +269,16 @@ export function compilePackage(pkg) {
   const missingAtPowerOn = assembled && !errors.length ? POWER_ON_SLOTS.filter((s) => !reads.has(s) && !LIVE_SLOTS.includes(s)) : [];
   const names = (/** @type {number[]} */ slots) => slots.map((s) => `c(${hex(s)})`).join(' ');
   if (missing.length) {
-    warnings.push({ code: 'missing', message: `the firmware writes ${names(missing)} on notes and controllers, and the program does not read them. `
-      + 'Each such write spoils the next one, so a pitch, a level or the filter can get a wrong value, even full scale. Read each of them once a sample: a lacc before the bioz is enough' });
+    warnings.push({ code: 'missing', message: `on notes and controllers the firmware writes ${names(missing)}, which the program does not read. `
+      + 'In a unit with an earlier build of the firmware each such write spoils the next one, so a pitch, a level or the filter can get a wrong value, even full scale. Read each of them once a sample: a lacc before the bioz is enough' });
   }
   if (missingAtPowerOn.length) {
-    warnings.push({ code: 'missing-at-power-on', message: `to start at power-on it must also read ${names(missingAtPowerOn)}: the firmware writes them then` });
+    warnings.push({ code: 'missing-at-power-on', message: `to start at power-on in a unit with an earlier build it must also read ${names(missingAtPowerOn)}: the firmware writes them then` });
+  }
+  const late = assembled && !errors.length ? LIVE_SLOTS.filter((s) => reads.has(s) && !check.sure.includes(s)) : [];
+  if (late.length) {
+    warnings.push({ code: 'late', message: `the program reads ${names(late)} only behind a branch, or through a pointer that is not set by an lcak just before. `
+      + 'Later builds of the firmware cannot count on that and do not write them, so notes or controllers do nothing there. Read them before the first branch' });
   }
   return { name, author, notes, source, words, lines, check, start, missing, missingAtPowerOn, controls, midi, firmwareNotes, errors, warnings };
 }
@@ -304,7 +310,7 @@ export function addReads(source, slots) {
   if (at < 0 || !slots.length) return source;
   // a target given as a number moves along
   lines[at] = lines[at].replace(/(bioz\s+)([0-9a-f]{2})\b/i, (_, a, n) => a + hex(parseInt(n, 16) + slots.length));
-  lines.splice(at, 0, '# ---- slots the firmware writes and this program does not use: read, or each write to one would spoil the next',
+  lines.splice(at, 0, '# ---- slots the firmware writes and this program does not use: read, or in earlier builds each write to one would spoil the next',
     ...slots.map((s) => `lacc c(${hex(s)})`), '');
   return lines.join('\n');
 }

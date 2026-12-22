@@ -1,5 +1,5 @@
 /** Drums: pads, a desk with every drum control, the stereo view. @module ui/views/drums */
-import { DRUM_NOTES, DRUM_PATTERNS, PARAMS, PROGRAMS, VOICES, fmtPan, randomDrums } from '../../params.js';
+import { DRUM_NOTES, DRUM_PATTERNS, KITS, PARAMS, PROGRAMS, VOICES, fmtPan, randomDrums } from '../../params.js';
 import { control } from '../controls.js';
 import { printedKeys, typing } from '../keyboard.js';
 import { badge } from '../status.js';
@@ -12,19 +12,23 @@ const PAD_PRINTED = ['A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L', ';', '\''];
 const NORMAL = 90;
 const LOUD = 120;
 
-const KIT_NAMES = { 606: '606 kit', 808: '808 kit', max606: 'Max 606 kit' };
+const FOUR = [['Kick', 'kick'], ['Snare', 'snare'], ['Closed hat', 'hats', 'closed'], ['Open hat', 'open']];
+const MAX = [...FOUR, ['Low tom', 'lt'], ['High tom', 'ht'], ['Cymbal', 'cymbal']];
 /** The desk's columns: heading, the voices whose controls stand there. */
 const COLUMNS = {
-  606: [['Kick', 'kick'], ['Snare', 'snare'], ['Closed hat', 'hats', 'closed'], ['Open hat', 'open']],
-  808: [['Kick', 'kick'], ['Snare', 'snare'], ['Closed hat', 'hats', 'closed'], ['Open hat', 'open'], ['Clap', 'clap'], ['Cowbell', 'cowbell'],
-    ['Toms, claves, rim', 'toms']],
-  max606: [['Kick', 'kick'], ['Snare', 'snare'], ['Closed hat', 'hats', 'closed'], ['Open hat', 'open'], ['Low tom', 'lt'], ['High tom', 'ht'], ['Cymbal', 'cymbal']],
+  606: FOUR,
+  '808s': FOUR,
+  808: [...FOUR, ['Clap', 'clap'], ['Cowbell', 'cowbell'], ['Toms, claves, rim', 'toms']],
+  max606: [...MAX, ['Clap', 'clap']],
+  max606c: MAX,
 };
 /** The desk's rows: the kinds of control that stand there. */
 const ROWS = [['level'], ['tune', 'tone'], ['decay'], ['noise', 'drop']];
 
-/** The kit of one program. @param {import('../app.js').App} app @param {string} kit */
+/** One kit. @param {import('../app.js').App} app @param {import('../../params.js').Kit} kit */
 function buildKit(app, kit) {
+  const isMax = kit === 'max606' || kit === 'max606c';
+  const isSmall = kit === '606' || kit === '808s';
   const scope = new Scope();
   const mine = PARAMS.filter((p) => p.kit === kit);
   const what = (p) => p.id.split('.')[2];
@@ -39,7 +43,7 @@ function buildKit(app, kit) {
     const el = h('button', { type: 'button', class: 'pad', 'data-voice': voice, onpointerdown: (e) => {
       if (e.button) return;
       const r = el.getBoundingClientRect();
-      hit(voice, e.shiftKey || (kit === 'max606' && e.clientY > r.top + r.height * 0.66) ? LOUD : NORMAL);
+      hit(voice, e.shiftKey || (isMax && e.clientY > r.top + r.height * 0.66) ? LOUD : NORMAL);
     }, onclick: (e) => { if (!e.detail) hit(voice, e.shiftKey ? LOUD : NORMAL); } }, h('span', {}, VOICES[voice]), code);
     return [voice, { el, code }];
   }));
@@ -56,10 +60,10 @@ function buildKit(app, kit) {
   const cells = ROWS.flatMap((kinds) => columns.map(([, ...group]) => {
     const p = mine.find((x) => kinds.includes(what(x)) && group.includes(/** @type {string} */ (x.voice)));
     if (p) return h('div', { class: 'cell' }, control(app, scope, p.id, { label: p.voice === 'hats' ? 'Level (both)' : p.label }));
-    const shared = kit === 'max606' && group[0] === 'open' && kinds[0] === 'level';
+    const shared = isMax && group[0] === 'open' && kinds[0] === 'level';
     return h('div', { class: 'cell none' }, shared && 'level with the closed hat');
   }));
-  const desk = h('div', { class: 'desk' }, columns.map(([name]) => h('h4', {}, name)), cells);
+  const desk = h('div', { class: 'desk' }, columns.map(([name]) => h('h4', {}, name, kit === 'max606' && name === 'Clap' && [' ', badge('clap')])), cells);
   desk.style.setProperty('--columns', String(columns.length));
   const bus = mine.filter((p) => p.voice === 'kit');
 
@@ -69,16 +73,20 @@ function buildKit(app, kit) {
   const stereo = h('section', { class: 'group stereo' }, h('h3', {}, 'Stereo', pans.length ? badge('pans') : null),
     pans.length ? [h('div', { class: 'lane-scale' }, h('span', {}, 'L'), h('span', {}, 'C'), h('span', {}, 'R')), lanes,
       h('p', { class: 'hint' }, kit === '808' ? 'As the drummer sees it. Toms, claves and rim shot move at their next hit.' : 'As the drummer sees it. The kick is always in the centre.')]
-      : h('p', { class: 'hint' }, 'The 606 kit is mono and comes out of OUT R by itself, next to the 303 on OUT L. Its place in the mix is up to your mixer.'));
+      : h('p', { class: 'hint' }, `The ${KITS[kit]} here is mono and comes out of OUT R by itself, next to the 303 on OUT L. Its place in the mix is up to your mixer.`));
+
+  // ---- 606 or 808, in the programs that have both
+  const box = isSmall && h('div', { class: 'row kit-box' }, control(app, scope, 'drumBox'), badge('kitChoice'));
+  if (box) scope.watch(() => { box.hidden = !app.features.box; });
 
   const reset = h('button', { class: 'btn small', onclick: () => { for (const p of mine) app.set(p.id, /** @type {number} */ (p.default)); } }, 'Reset the kit');
   const el = h('div', { class: 'kit' },
     h('div', { class: 'kit-top' },
-      h('section', { class: 'group' }, h('h3', {}, KIT_NAMES[kit], badge('pads'),
-        h('span', { class: 'group-why quiet' }, kit === 'max606' ? 'Low on a pad, or Shift: an accented hit.' : 'This kit has one loudness: velocity does nothing.')),
-      h('div', { class: `pads ${kit}` }, voices.map((v) => pads[v].el))), stereo),
+      h('section', { class: 'group' }, h('h3', {}, KITS[kit], badge('pads'),
+        h('span', { class: 'group-why quiet' }, isMax ? 'Low on a pad, or Shift: an accented hit.' : 'This kit has one loudness: velocity does nothing.')),
+      h('div', { class: `pads ${isMax ? 'max606' : kit}` }, voices.map((v) => pads[v].el)), box), stereo),
     h('section', { class: 'group' }, h('h3', {}, 'Voices', badge('drums'), reset,
-      h('span', { class: 'group-why quiet' }, 'Not stored in setups; a program change resets them.')), desk),
+      h('span', { class: 'group-why quiet' }, isSmall ? 'Not stored in setups; a change of program or kit resets them.' : 'Not stored in setups; a program change resets them.')), desk),
     bus.length ? h('section', { class: 'group' }, h('h3', {}, 'Whole kit', badge('drums')), h('div', { class: 'row' }, bus.map((p) => control(app, scope, p.id)))) : null);
 
   return { el, scope, flash, play: (code, loud) => {
@@ -141,10 +149,11 @@ function lane(app, scope, p) {
     h('span', { class: 'lane-name', id }, p.voice === 'hats' ? 'Hats' : VOICES[/** @type {string} */ (p.voice)]), track, read);
 }
 
-/** The pattern that plays, as steps. @param {import('../app.js').App} app */
+/** The pattern that plays, as steps. Only the max 606 plays the claps in it. @param {import('../app.js').App} app */
 export function drumSteps(app) {
   const n = app.value('drumRandom');
-  return n ? randomDrums(n) : DRUM_PATTERNS[app.value('drumPattern') & 7];
+  const steps = n ? randomDrums(n) : DRUM_PATTERNS[app.value('drumPattern') & 7];
+  return app.kit === 'max606' ? steps : steps.map((x) => ({ ...x, clap: false }));
 }
 
 /** @param {import('../app.js').App} app @param {import('../app.js').Scope} scope */
@@ -153,11 +162,16 @@ export function build(app, scope) {
   let now = null;
   let step = null;
   let visible = false;
-  const none = h('div', { class: 'empty' }, h('h2', {}, 'Program 0 has no drums'), h('p', {}, 'The full 303 needs the whole unit. Choose a program with a kit:'),
-    h('div', { class: 'buttons' }, PROGRAMS.filter((p) => p.kit).map((p) => h('button', { class: 'btn', onclick: () => app.setProgram(p.number) }, `${p.number}: ${p.name}`))));
+  const title = h('h2', {});
+  const why = h('p', {});
+  const choice = PROGRAMS.filter((p) => p.kit).map((p) => ({ p, el: h('button', { class: 'btn', onclick: () => app.setProgram(p.number) }) }));
+  const none = h('div', { class: 'empty' }, title, why, h('div', { class: 'buttons' }, choice.map((x) => x.el)));
   const el = h('div', { class: 'view drums' }, none);
   scope.watch(() => {
-    const kit = PROGRAMS[app.program].kit;
+    const { kit } = app;
+    say(title, `Program ${app.program} has no drums`);
+    say(why, `${app.program ? 'A program of your own takes no notes on the drum channel' : 'The full 303 needs the whole unit'}. Choose a program with a kit:`);
+    for (const { p, el: button } of choice) say(button, `${p.number}: ${app.programName(p.number)}`);
     if (kit !== (now?.kit ?? null)) {
       now?.scope.show(false);
       now = null;

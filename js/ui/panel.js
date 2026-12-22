@@ -19,6 +19,8 @@ const PAGE_NAMES = Object.fromEntries(PARAMS.filter((p) => p.page).map((p) => [p
 Object.assign(PAGE_NAMES, { SU: 'Second oscillator, waveform', SE: 'Second oscillator, interval', Sd: 'Second oscillator, detune',
   So: 'Second oscillator, OUT R', SF: 'Second oscillator, into filter', LE: 'Oscillator level' });
 
+PAGE_NAMES.bo = 'Kit of programs 1 and 3';
+
 const DETENT = 15;                      // degrees of the page's wheel for one step
 
 function digit(x) {
@@ -51,7 +53,7 @@ export function buildPanel(app, host) {
   let angle = 0;
   const dimple = s('g', {}, s('circle', { cx: 50, cy: 22, r: 8.5, class: 'wheel-dimple' }));
   const wheel = h('div', { class: 'wheel', role: 'spinbutton', tabIndex: 0, 'aria-label': 'Wheel', 'aria-valuetext': 'turn with the arrow keys',
-    title: 'Turn: drag round, scroll, or arrow keys. With the display idle the first movement only shows the page, as on the unit.' },
+    title: 'Turn: drag round, scroll, or arrow keys. From the dashes or the steps the first movement only brings the page, as on the unit.' },
   s('svg', { viewBox: '0 0 100 100', 'aria-hidden': 'true' }, s('circle', { cx: 50, cy: 50, r: 47, class: 'wheel-rim' }),
     s('circle', { cx: 50, cy: 50, r: 41, class: 'wheel-face' }), dimple));
   const turn = (steps) => {
@@ -124,10 +126,11 @@ export function buildPanel(app, host) {
 
   /** @param {import('../unit.js').Display} d */
   function words(d) {
+    if (d.shows === 'steps') return 'The steps; the bars: notes on OUT L, OUT R';
     if (MESSAGES[d.text]) return MESSAGES[d.text];
     if (d.shows === 'message' && /^\d+$/.test(d.text)) return `Random pattern ${d.text}`;
-    // One caption for all of its notes and rests: they come several times a second.
-    if (d.shows === 'idle' && (d.step !== null || app.sound?.running)) return 'The sequencer plays: its notes, by number';
+    // Earlier builds show the notes. One caption for all of them and the rests: they come several times a second.
+    if (!app.features.calm && d.shows === 'idle' && (d.step !== null || app.sound?.running)) return 'The sequencer plays: its notes, by number';
     if (d.note !== null) return `Note ${d.note} (${noteName(d.note)})`;
     if (d.shows === 'idle' && d.text !== '--') return 'Starting: firmware 3.03';
     if (d.text === '--') return `Idle. Page ${d.page}: ${PAGE_NAMES[d.page] ?? ''}`;
