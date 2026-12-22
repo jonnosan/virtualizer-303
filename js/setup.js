@@ -1,0 +1,59 @@
+/**
+ * A stored setup: 40 bytes in one of the EEPROM's eight slots of 48. A marker, 38 values, a checksum. An exported setup is these
+ * same 40 bytes. No I/O. @module setup
+ */
+import { valuesFromRam } from './params.js';
+
+export const SLOTS = 8;
+/** Bytes from one slot to the next, from EEPROM address 0. */
+export const SLOT_SIZE = 48;
+export const SLOT_MARK = 0xD5;
+const SUM_START = 0x5A;
+/** The tempo byte (ms a 16th, 50-250) is stored less this. */
+const STEP_MS = 0x12;
+const STEP_MIN = 50;
+const PATTERN = 0x70;
+
+/** What a setup keeps, in its order: [RAM address, largest value]. Of the bytes with largest value 70 hex only the pattern
+ *  number (bits 4-6) is stored. @type {ReadonlyArray<[number, number]>} */
+export const SOUND = Object.freeze([
+  [0x79, 4], [0x7A, 1], [0x7B, 48], [0x7C, 100], [0x7D, 127], [0x7E, 127], [0x7F, 127],
+  .../** @type {[number, number][]} */ (Array.from({ length: 17 }, (_, i) => [0x24 + i, 127])),
+  [0xC4, 127], [0xC5, 127], [0xC6, 8], [STEP_MS, 200], [0x0A, PATTERN], [0x0B, PATTERN],
+  [0xD1, 0xD4], [0xD2, 127], [0xD3, 127], [0xD7, 127], [0xD8, 0xD4], [0xD9, 127], [0xDA, 127], [0xDE, 127],
+]);
+
+/** Bytes of a setup: marker, values, checksum. */
+export const SETUP_LENGTH = SOUND.length + 2;
+
+/** @param {ArrayLike<number>} raw the stored values @returns {number} */
+export const checksum = (raw) => Array.from(raw).reduce((s, v) => ((s << 1 | s >> 7) + v) & 0xFF, SUM_START);
+
+/**
+ * @typedef {object} Setup
+ * @property {boolean} ok marker, checksum and every value are good; the unit treats any other slot as empty
+ * @property {number} program
+ * @property {Record<string, number>} values the controls it sets, by id, as CC values
+ * @property {Uint8Array} bytes
+ */
+
+/** Read a slot's bytes. @param {ArrayLike<number>} data at least SETUP_LENGTH bytes; what follows is ignored @returns {Setup} */
+export function parseSetup(data) {
+  const bytes = Uint8Array.from(data).slice(0, SETUP_LENGTH);
+  const raw = bytes.slice(1, -1);
+  const ok = bytes.length === SETUP_LENGTH && bytes[0] === SLOT_MARK && bytes[SETUP_LENGTH - 1] === checksum(raw)
+    && SOUND.every(([, max], i) => raw[i] <= max);
+  if (!ok) return { ok, program: 0, values: {}, bytes };
+  const ram = new Map(SOUND.map(([addr], i) => [addr, addr === STEP_MS ? raw[i] + STEP_MIN : raw[i]]));
+  const values = valuesFromRam((addr) => ram.get(addr), raw[0]);
+  delete values.run; // in the same bytes as the patterns, but not stored
+  delete values.fxMode;
+  return { ok, program: raw[0], values, bytes };
+}
+
+/** The setup the unit would store with this in its RAM (LFO depths and all). @param {(addr: number) => number} ram
+ *  @returns {Uint8Array} */
+export function setupFromRam(ram) {
+  const raw = SOUND.map(([addr, max]) => (addr === STEP_MS ? ram(addr) - STEP_MIN : max === PATTERN ? ram(addr) & PATTERN : ram(addr)));
+  return Uint8Array.from([SLOT_MARK, ...raw, checksum(raw)]);
+}
