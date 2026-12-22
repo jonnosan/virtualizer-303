@@ -1,4 +1,4 @@
-"""The panel and the setups: the delay level and accent pages, the messages, the wake-up wheel, the pages each program has,
+"""The panel and the setups: the delay level and accent pages, the messages, the pages each program has,
 the start on the beat, the beat light, and the eight saved setups (slot 0 = the power-on sound): round trip, power-on, power
 loss in the middle of a save, garbage, dense MIDI and fuzz."""
 import random
@@ -70,7 +70,7 @@ def values(b):
     out = []
     for a, top in B.SOUND:
         v = b.iram[a]
-        out.append(v - 50 if a == STEPMS else v & 0x70 if top == 0x70 else v)
+        out.append(v - 50 if a == STEPMS else v & top if a in (SEQSP, SEQF) else v)
     return out
 
 
@@ -93,8 +93,8 @@ def random_values(r, program=None):
             v[i] = r.randrange(14) << 4 | r.randrange(5)
         if a in (SEQSP, SEQF):
             v[i] &= 0x70
-        if a == PROG and program is not None:
-            v[i] = program
+        if a == PROG:
+            v[i] = min(v[i], 4) if program is None else program      # (5: test_user_program.py)
     return v
 
 
@@ -142,8 +142,8 @@ def test_the_switch_curve_is_computed_and_the_others_are_the_table(image):
 def test_programs_of_the_pages():
     have = [[PAGES[i].label for i in visible(n)] for n in range(5)]
     tail = ['tE', 'rc', 'Ch', 'dC']
-    assert [x for x in [p.label for p in PAGES] if x not in have[0]] == ['dP']
-    lite = ['CU', 'rE', 'En', 'dE', 'AC', 'SL', 'LE', 'dr', 'Pr', 'bP', 'dP', *tail]
+    assert [x for x in [p.label for p in PAGES] if x not in have[0]] == ['dP', 'bo']
+    lite = ['CU', 'rE', 'En', 'dE', 'AC', 'SL', 'LE', 'dr', 'Pr', 'bP', 'dP', 'bo', *tail]
     assert have[1] == have[3] == lite
     assert have[2] == have[4] == ['Pr', 'dP', *tail]
     for n in range(5):                                       # a coefficient page is there exactly when its CC does something
@@ -229,7 +229,7 @@ def test_quick_keys_without_a_page_show_no_and_do_nothing(image):
             b.port.clear()
             b.dlog.clear()
             key(b, k, 4000)
-            assert [f for _, f in frames(b.dlog)] == [IDLE3, NO, IDLE3], (n, k)
+            assert [f for _, f in frames(b.dlog)] == [VALUE(125), NO, VALUE(125)], (n, k)
             assert writes(b.port) == [] and values(b) == before and b.iram[PAGE] == P['tE']
 
 
@@ -243,9 +243,9 @@ def test_a_program_change_under_a_page_it_does_not_have(image):
     assert shown(b) == VALUE(2)
     send(b, 0xC0, 0, ms=300)
     goto(b, 'CU')
-    b.run_ms(3500)                                           # the display idle
+    b.run_ms(3500)
     send(b, 0xC0, 4, ms=100)
-    assert b.iram[PAGE] == P['Pr'] and shown(b) == IDLE3 and b.iram[PROG] == 4
+    assert b.iram[PAGE] == P['Pr'] and shown(b) == LABEL(P['Pr']) and b.iram[PROG] == 4
 
 
 def test_a_settings_page_waiting_to_be_written_survives_a_program_change(image):
@@ -256,24 +256,7 @@ def test_a_settings_page_waiting_to_be_written_survives_a_program_change(image):
     assert b.iram[PAGE] == P['Ch'] and b.ee.mem[0x3E8] == 3 and b.iram[0x39] == 3
 
 
-# ---- wake, messages ---------------------------------------------------------------------------------------------------
-
-def test_the_wheel_wakes_the_display_without_a_change(image):
-    b = rom(image, ms=2000)
-    for label in ('CU', 'Pr', 'tE', 'Ch', 'rc'):
-        goto(b, label)
-        b.run_ms(9500 if label == 'rc' else 3500)
-        assert shown(b) == IDLE3
-        before, ee = values(b), bytes(b.ee.mem)
-        b.port.clear()
-        b.wheel(3)                                           # one movement of a few steps
-        assert shown(b) == LABEL(P[label])
-        b.run_ms(1200)
-        assert values(b) == before and writes(b.port) == [] and bytes(b.ee.mem) == ee and len(b.dsp.loads) == 2
-        if label == 'CU':
-            b.wheel(1)
-            assert values(b)[index(0x24)] == before[index(0x24)] + 1     # awake now
-
+# ---- messages ---------------------------------------------------------------------------------------------------
 
 def test_run_and_stop_say_so(image):
     b = rom(image, ms=2000)
@@ -281,7 +264,7 @@ def test_run_and_stop_say_so(image):
     key(b, 'IN/OUT')
     assert b.iram[SEQF] & 1 and shown(b)[:2] == GO[:2] and shown(b)[2] | 0x80 == GO[2] | 0x80
     b.run_ms(1050)
-    assert shown(b)[:2] == LABEL(P['CU'])[:2]
+    assert shown(b)[:2] == VALUE(50)[:2]
     key(b, 'IN/OUT')
     b.run_ms(20)
     assert not b.iram[SEQF] & 1 and shown(b) == ST
@@ -327,15 +310,15 @@ def test_setups_page_shows_used_and_empty_and_confirms(image):
     before = values(b)
     b.dlog.clear()
     key(b, 'ENGINE R', 2400)                                # an empty one: nothing done, and it says so
-    assert [f for _, f in frames(b.dlog)] == [(BLANK, CH('-'), CH('3')), NO, LABEL(P['rc']), (BLANK, CH('-'), CH('3'))]
+    assert [f for _, f in frames(b.dlog)] == [(BLANK, CH('-'), CH('3')), NO, (BLANK, CH('-'), CH('3'))]
     assert values(b) == before
     b.dlog.clear()
     key(b, 'STORE', 2400)
-    assert [f for _, f in frames(b.dlog)] == [(BLANK, CH('-'), CH('3')), SA, LABEL(P['rc']), (BLANK, CH('P'), CH('3'))]
+    assert [f for _, f in frames(b.dlog)] == [(BLANK, CH('-'), CH('3')), SA, (BLANK, CH('P'), CH('3'))]
     assert slot(b, 3) == before == values(b)
     b.dlog.clear()
     key(b, 'ENGINE R', 2400)
-    assert [f for _, f in frames(b.dlog)] == [(BLANK, CH('P'), CH('3')), LD, LABEL(P['rc']), (BLANK, CH('P'), CH('3'))]
+    assert [f for _, f in frames(b.dlog)] == [(BLANK, CH('P'), CH('3')), LD, (BLANK, CH('P'), CH('3'))]
     turn(b, 20, 20)
     assert b.iram[0x56] & 7 == 7 and shown(b) == (BLANK, CH('-'), CH('7'))
     turn(b, -30, 20)
@@ -590,7 +573,7 @@ def test_the_sequencer_runs_on_through_saves_and_loads(image):
 def defaults(b):
     return (b.iram[PROG], bytes(b.iram[0x24:0x34]), b.iram[0x34], bytes(b.iram[0x7A:0x80]), b.iram[STEPMS],
             b.iram[SEQSP] & 0x70, b.iram[SEQF], bytes(b.iram[BSEED:DSYNC + 1])) == \
-        (0, bytes(B.UI_DEFAULTS[:16]), 0, bytes([1, 12, 50, 0, 0, 0]), 120, 0, 0, bytes(3))
+        (0, bytes(B.UI_DEFAULTS[:16]), 0, bytes([1, 12, 50, B.O2_DEFAULTS[92], 0, 0]), 120, 0, 0, bytes(3))
 
 
 def test_power_on_with_an_eeprom_this_firmware_never_wrote(image):
@@ -655,7 +638,7 @@ def test_the_developer_settings_leave_slot_0_alone(image):
     b = rom(image, with_slots({0: v}, marker=0))
     assert len(b.dsp.loads) == 1 and b.iram[PROG] == 0
     b = rom(image, with_slots({0: v}, marker=0xA3), ms=1500)
-    assert defaults(b) and len(b.dsp.loads) == 2
+    assert defaults(b) and len(b.dsp.loads) == 3                 # (one that reads every slot, then the EEPROM's)
 
 
 def test_power_loss_in_the_middle_of_a_save(image):
@@ -871,20 +854,15 @@ def state(n, used):
 
 
 def on_slot(b, n):
-    """The setups page with slot n on show, from wherever the panel is."""
+    """The setups page with slot n on show, from another page or a message."""
     key(b, 'STORE', 60)
     turn(b, n)
     assert b.iram[PAGE] == RC and shown(b)[2] == CH(str(n))
 
 
-def idle(b):
-    b.run_ms(9500)
-    assert shown(b) == IDLE3
-
-
 @pytest.fixture
 def rc3(image):
-    """Slot 3 used and loaded, slot 0 used too, the display idle with rc as the last page."""
+    """Slot 3 used, loaded and on show; slot 0 used too."""
     r = random.Random(33)
     v = random_values(r, 0)
     v[index(0xD3)] = v[index(0xDA)] = 0
@@ -893,19 +871,19 @@ def rc3(image):
     on_slot(b, 3)
     key(b, 'ENGINE R', 400)
     assert values(b) == v
-    idle(b)
+    b.run_ms(1000)
+    assert shown(b) == state(3, True)
     return b
 
 
-@pytest.mark.parametrize('first', ['EFFECT', 'IN/OUT', 'VARIATION', None])
-@pytest.mark.parametrize('wait', [20, 500, 900])
+@pytest.mark.parametrize('first', ['EFFECT', 'IN/OUT', 'VARIATION'])
+@pytest.mark.parametrize('wait', [20, 500, 850])
 def test_store_never_saves_to_a_slot_that_is_not_on_show(rc3, first, wait):
-    """Also during a message that came while the display was idle, with rc the last page: the first STORE shows slot 0."""
+    """During a message over the slot the first STORE shows slot 0."""
     b = rc3
     send(b, 0xB0, 70, 11)
     ee = bytes(b.ee.mem)
-    if first:
-        key(b, first, wait)
+    key(b, first, wait)
     key(b, 'STORE', 20)
     half, one, two = shown(b)                                # at once: the slot, and that it is used
     assert (half, one, two | 0x80) == state(0, True)         # (the beat may light the point)
@@ -915,9 +893,10 @@ def test_store_never_saves_to_a_slot_that_is_not_on_show(rc3, first, wait):
     assert shown(b) == SA and slot(b, 0) == values(b) and bytes(b.ee.mem[48:]) == ee[48:]
 
 
-@pytest.mark.parametrize('gap', [20, 60, 200, 700, 1500, 6000])
-def test_store_store_from_idle_is_slot_0(rc3, gap):
+@pytest.mark.parametrize('gap', [20, 60, 200, 700, 1500, 9000])
+def test_store_store_from_another_page_is_slot_0(rc3, gap):
     b = rc3
+    key(b, 'EQ LO', 1000)
     send(b, 0xB0, 70, 11)
     ee = bytes(b.ee.mem)
     key(b, 'STORE', gap)
@@ -928,7 +907,8 @@ def test_store_store_from_idle_is_slot_0(rc3, gap):
 def test_store_during_the_label_or_a_message_shows_slot_0(rc3):
     b = rc3
     ee = bytes(b.ee.mem)
-    b.wheel(1)                                               # rc woken by the wheel: its label
+    key(b, 'EDIT B', 20)
+    key(b, 'EDIT A', 20)
     assert shown(b) == LABEL(RC)
     key(b, 'STORE', 20)
     assert shown(b) == state(0, True)
@@ -944,27 +924,15 @@ def test_store_during_the_label_or_a_message_shows_slot_0(rc3):
     assert shown(b) == state(0, True) and bytes(b.ee.mem) == ee
 
 
-@pytest.mark.parametrize('first', ['EFFECT', 'IN/OUT', None])
-def test_the_load_key_loads_only_a_slot_on_show(rc3, first):
-    """From the idle display (or a message on it) it is the waveform key, though rc was the last page."""
-    b = rc3
-    send(b, 0xB0, 70, 11)
-    if first:
-        key(b, first, 200)
-    seed, loads = b.iram[BSEED], len(b.dsp.loads)
-    assert b.iram[PAGE] == RC
-    key(b, 'ENGINE R', 300)
-    assert b.iram[Z] == 1 and b.iram[PAGE] == P['UA'] and shown(b)[:2] == VALUE(1)[:2]
-    assert b.iram[A] == 11 and b.iram[BSEED] == seed and len(b.dsp.loads) == loads
-
-
 def test_the_load_key_under_the_rc_label_or_a_message_shows_the_slot(rc3):
     b = rc3
     send(b, 0xB0, 70, 11)
-    b.wheel(1)
+    key(b, 'EDIT B', 20)
+    key(b, 'EDIT A', 20)
     before = values(b)
     key(b, 'ENGINE R', 20)                                   # under the label
-    assert shown(b) == state(3, True) and values(b) == before
+    assert shown(b) == state(0, True) and values(b) == before
+    turn(b, 3)
     key(b, 'IN/OUT', 200)
     key(b, 'ENGINE R', 20)                                   # under " Go", over the page
     assert b.iram[PAGE] == RC and values(b) == before and shown(b)[1] == CH('P')
@@ -972,42 +940,23 @@ def test_the_load_key_under_the_rc_label_or_a_message_shows_the_slot(rc3):
     assert b.iram[A] == 20                                   # loaded
 
 
-def test_a_slot_stays_on_show_for_8_s(rc3):
-    b = rc3
-    on_slot(b, 3)
-    send(b, 0xB0, 70, 11)
-    b.run_ms(7600)
-    assert shown(b) == state(3, True)
-    b.run_ms(500)
-    assert shown(b) == IDLE3
-    on_slot(b, 3)
-    b.run_ms(5000)
-    key(b, 'ENGINE R', 300)                                  # hesitated: still a load
-    assert b.iram[A] == 20 and b.iram[Z] == 0
-
-
-@pytest.mark.parametrize('at', [*range(7500, 8101, 50)])
+@pytest.mark.parametrize('at', [100, 1500, 9000])
 @pytest.mark.parametrize('k,n,word_', [('STORE', 3, SA), ('ENGINE R', 3, LD), ('ENGINE R', 5, NO)])
 def test_the_result_is_always_shown(rc3, at, k, n, word_):
-    """However late in the slot's time on show the key comes: the job is done and says so, or the press only wakes."""
+    """However late the key comes: the slot is still on show, the job is done and says so."""
     b = rc3
+    key(b, 'EQ LO')
     on_slot(b, n)
-    ee, w = bytes(b.ee.mem), b.ee.writes
     b.dlog.clear()
-    b.run_ms(at - 60 - 70)
-    b.press(KC[k], ms=70, after_ms=450)
-    seen = [f for _, f in frames(b.dlog)]
-    if b.iram[PAGE] == RC and not (k == 'STORE' and shown(b)[2] == CH('0')):
-        assert word_ in seen, (at, seen)
-        b.run_ms(1900)
-        assert shown(b) == state(n, n == 3)                  # and the slot again after it
-    else:
-        assert b.ee.writes == w and bytes(b.ee.mem) == ee and at > 7900
+    b.run_ms(at)
+    b.press(KC[k], ms=70, after_ms=1500)
+    assert [f for _, f in frames(b.dlog)] == [state(n, n == 3), word_, state(n, n == 3)]
 
 
 def test_a_failed_save_says_so_from_another_page(rc3):
     """STORE, then another page before the save is over."""
     b = rc3
+    key(b, 'EQ LO')
     for broken, want in ((False, SA), (True, NO)):
         on_slot(b, 1)
         pins = b.ee.pins
@@ -1021,39 +970,7 @@ def test_a_failed_save_says_so_from_another_page(rc3):
         key(b, 'EDIT B', 400)
         assert want in [f for _, f in frames(b.dlog)] and b.iram[PAGE] == RC + 1
         b.ee.pins = pins
-        idle(b)
-
-
-@pytest.mark.parametrize('page', ['Pr', 'CU', 'rc', 'tE', 'Ch'])
-@pytest.mark.parametrize('k', ['IN/OUT', 'EFFECT', 'VARIATION'])
-def test_the_wheel_only_wakes_after_a_message_from_idle(image, page, k):
-    b = rom(image, ms=2000)
-    goto(b, page)
-    idle(b)
-    b.dlog.clear()
-    key(b, k, 300)
-    before, ee, loads = values(b), bytes(b.ee.mem), len(b.dsp.loads)
-    for _ in range(5 if page != 'Pr' else 20):               # one movement (on Pr: however long)
-        b.wheel(1)
-        b.run_ms(50)
-    assert values(b) == before and len(b.dsp.loads) == loads and shown(b)[:2] == LABEL(P[page])[:2]
-    b.run_ms(1100)
-    assert values(b) == before and bytes(b.ee.mem) == ee
-    if page in ('Pr', 'CU'):
-        b.wheel(1)
-        b.run_ms(60)
-        assert values(b) != before                           # awake now
-
-
-def test_a_message_from_idle_goes_back_to_idle(image):
-    b = rom(image, ms=2000)
-    goto(b, 'CU')
-    idle(b)
-    b.dlog.clear()
-    key(b, 'EFFECT', 300)
-    n = b.iram[BSEED]
-    key(b, 'EFFECT', 2500)
-    assert [f for _, f in frames(b.dlog)] == [IDLE3, random_number(n), random_number(b.iram[BSEED]), IDLE3]
+        b.run_ms(1000)
 
 
 @pytest.mark.parametrize('gap', [15, 60, 120, 400])

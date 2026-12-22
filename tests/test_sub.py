@@ -44,11 +44,31 @@ def b(image):
     return rom(image)
 
 
-def test_silent_by_default(b):
+LEVEL0 = build_fw303.O2_DEFAULTS[LVL]
+
+
+def test_the_default_on_out_r_only(b):
     c = b.dsp.coef
-    assert (c[T.K_O2LEV], c[T.K_O2MIX]) == (0, 0)
+    assert (c[T.K_O2LEV], c[T.K_O2MIX]) == (LEVEL0 << 24, 0)
     assert c[T.K_O2RATIO] == T.o2_ratio(-12) and c[T.K_O2SHAPE] == T.O2_SQUARE and c[T.K_O2LP] == 0x7FFFFFFF
-    assert [b.iram[a] for a in IRAM.values()] == [1, 12, 50, 0, 0]
+    assert [b.iram[a] for a in IRAM.values()] == [1, 12, 50, LEVEL0, 0]
+    for num, v in build_fw303.O2_DEFAULTS.items():              # the CC values the manual gives as defaults
+        before = bytes(b.iram[0x7A:0x7F])
+        cc(b, num, v)
+        assert bytes(b.iram[0x7A:0x7F]) == before, num
+
+
+def test_the_default_is_about_as_loud_as_the_303_and_0_is_silent(image):
+    """RMS of a note's first 0.25 s on each output, over the range the built-in patterns play (A1-A2), within 2 dB; level 0: nothing."""
+    for note, vel in ((33, 90), (33, 127), (40, 90), (45, 90)):
+        b = rom(image)
+        send(b, [0x90, note, vel], 8)
+        y = voice(b, 12000)
+        left, right = (math.sqrt((y[:, i] ** 2).mean()) for i in (0, 1))
+        assert abs(20 * math.log10(right / left)) < 2, (note, vel)
+        assert abs(y[:, 1]).max() < 0.9
+    cc(b, LVL, 0)
+    assert abs(voice(b, 3000)[500:, 1]).max() < 1e-5
 
 
 def test_every_semitone_and_the_clamps(b):
@@ -96,17 +116,17 @@ def test_other_programs_get_no_sub_writes_and_program_0_gets_them_back(b, progra
     assert {k: b.dsp.coef[k] for k in SUB} == mine
 
 
-def test_romload_puts_the_sub_back_to_silent(b):
+def test_romload_puts_the_sub_back_to_its_default(b):
     cc(b, LVL, 90)
     cc(b, MIX, 80)
     b.midi_in(bytes.fromhex('F0 00 20 32 00 07 48 08 F7'))
     b.run_ms(600)
-    assert (b.dsp.coef[T.K_O2LEV], b.dsp.coef[T.K_O2MIX]) == (0, 0)
+    assert (b.dsp.coef[T.K_O2LEV], b.dsp.coef[T.K_O2MIX]) == (LEVEL0 << 24, 0)
 
 
 def test_cc_receive_off(image):
     b = boot(image, ee=eeprom(bytes([1, 0, 3, 0]), marker=0xFF), ms=1000)
-    assert cc(b, LVL, 90) == {} and b.iram[IRAM['level']] == 0
+    assert cc(b, LVL, 90) == {} and b.iram[IRAM['level']] == LEVEL0
 
 
 def turn(b, n):
@@ -145,8 +165,9 @@ def test_the_sub_pages(image):
     assert shown(b) == tuple(number_banks(2, True))
     assert abs(cents(b.dsp.coef[T.K_O2RATIO], T.o2_ratio(3, -2))) < 0.5
     goto('So')
+    assert shown(b) == VALUE(LEVEL0)
     turn(b, 5)
-    assert shown(b) == VALUE(5) and b.dsp.coef[T.K_O2LEV] == 5 << 24
+    assert shown(b) == VALUE(LEVEL0 + 5) and b.dsp.coef[T.K_O2LEV] == LEVEL0 + 5 << 24
     goto('SF')
     turn(b, 7)
     assert shown(b) == VALUE(7) and b.dsp.coef[T.K_O2MIX] == build_fw303.voice_curves()[5][7]

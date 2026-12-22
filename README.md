@@ -3,8 +3,8 @@
 A newly written replacement firmware for the Behringer Virtualizer Pro DSP1000P (1998). It turns the effects unit into
 a TB-303 style bass synth with 606 and 808 style drum kits and a small step sequencer, played over MIDI. It replaces
 the original firmware completely, so the original's 32 effects and 100 presets are not available while this chip is in.
-It has its own instead: drive, a delay that can follow the tempo, the 303's filter as an effect on the live input, a
-compressor on the big 606 kit, and 8 stored setups.
+It has its own instead: drive, a delay that can follow the tempo, the 303's filter as an effect on the live input, and
+8 stored setups.
 
 Both halves are new code: the host program for the unit's 8051-family processor, and the synth and drum programs for
 its TI TMS57002 audio DSP. Seven words in each DSP program are the same as in the original firmware's, and a few short byte
@@ -17,10 +17,10 @@ sequences in the host program come out the same: [SOURCE.md](SOURCE.md#what-foll
 | Program Change (from 0 / from 1) | OUT L | OUT R |
 |---|---|---|
 | 0 / 1 | full 303 voice with drive and delay | second oscillator |
-| 1 / 2 | 303 voice, saw | 606 kit |
+| 1 / 2 | 303 voice, saw | 606 or 808 kit |
 | 2 / 3 | 808 kit, left | 808 kit, right |
-| 3 / 4 | 303 voice, square | 606 kit |
-| 4 / 5 | big 606 kit with compressor and drive, left | the same, right |
+| 3 / 4 | 303 voice, square | 606 or 808 kit |
+| 4 / 5 | big 606 kit with clap and drive, left | the same, right |
 
 - **303 voice**: saw or square, resonant low-pass filter, filter envelope, accent that builds up over repeated accented
   notes, slide by overlapping notes, drive.
@@ -31,7 +31,9 @@ sequences in the host program come out the same: [SOURCE.md](SOURCE.md#what-foll
 - **Sequencer**: 8 bass and 8 drum patterns, plus 127 random ones of each. Follows MIDI clock, or runs by itself.
 - **Two LFOs**, free or synced, with 14 targets.
 - **8 setups** stored in the unit; the first is the power-on sound.
-- **Front panel**: 27 pages of settings, start and stop, random patterns, a step display on the level ladders.
+- **A program of your own**: one more DSP program can be stored in the unit over SysEx and chosen like the others (number 5).
+- **Front panel**: 28 pages of settings, start and stop, random patterns, a step display on the level ladders and, when
+  nobody touches the panel, on the digits.
 - **SysEx monitor** for developers.
 - **Web editor**: play it, change its sound and manage its setups from a browser, also without the hardware.
 
@@ -62,19 +64,22 @@ Its source is in [web/](web/), with a [README](web/README.md) of its own.
 | [DSP1000P background](https://github.com/jonnosan/jtx-undocumented-midi-details/tree/main/dsp1000p) | The unit's hardware, original firmware and undocumented MIDI |
 
 **Your original presets: back them up first.** Fitting this chip and playing it leaves them alone, but **every setup you
-save overwrites some of them**, because the setups are stored in the same memory: one setup spoils up to 24 of the 100
+save overwrites some of them**, and so does a program of your own, because they are stored in the same memory: one setup spoils up to 24 of the 100
 presets, and a full set of eight spoils them all. If you then go back to the original chip, those presets are wrong until
 you load your backup or do a factory reset, which brings back the factory presets, not your own.
 [INSTALL.md](INSTALL.md) explains how to make a backup and how to go back.
 
 ## Status
 
-Version 3.03. The chip identifies itself as `DSP1000P fw 3.03 b3`, and its SysEx ping reports build 3.
+Version 3.03. The chip identifies itself as `DSP1000P fw 3.03 b3`, and its SysEx ping reports build 3 ([how to tell it
+from earlier builds named b3](MANUAL.md#which-build-is-it)).
 
 **Build 3 has not yet been tested on a real unit.** It passes all tests in the emulator. Build 2 before it was tested on one
 unit, as the table says. Since then the routines that drive the board (tick, keys, wheel, serial port, EEPROM, DSP load) were
-written anew, some faults were fixed and a way to load DSP programs by SysEx was added. The DSP programs are the same, byte
-for byte. Reports are welcome.
+written anew, some faults were fixed, the display was changed, the big 606 kit got a clap in place of its compressor, programs 1
+and 3 a choice of kit, and ways to load a DSP program by SysEx and to store one were added. The other four
+DSP programs are the same, byte for byte. The new 606 kit was played on the unit under build 2, loaded into the DSP by SysEx: all 16 hits
+within 1.4 dB of the simulation. Reports are welcome.
 
 | Tested with build 2 | How |
 |---|---|

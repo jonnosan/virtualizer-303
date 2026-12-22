@@ -1,7 +1,7 @@
 """A small 8051/8032 emulator with the DSP1000P's peripherals, for testing the firmware without a unit.
 
 Nothing here talks to a device. Every peripheral is a model of what the code expects of the board, not a measured
-behaviour (a known difference: a coefficient write always lands here, on the chip only when the running program reads the slot):
+behaviour, but for the coefficient writes, whose rule was measured on a real unit:
 
 - CPU: 8032 (256 B IRAM, Timer0/1/2, UART, INT0/INT1), 12 MHz, 1 machine cycle = 1 us.
 - Interrupts, after the 8052 data sheet: two priorities; a request waits for the end of the instruction, for one more after
@@ -14,7 +14,14 @@ behaviour (a known difference: a coefficient write always lands here, on the chi
 - DSP host port (a TMS57002 model, host side only): command 0xEA = parameter write (address byte, then 4-byte
   words, address auto-increments), 0xFE = host read (4 bytes of the coefficient c(0xFF)'s top byte points at),
   0x62 = coefficient load (4-byte words from 0), 0x66 = program load (3-byte words), 0x6F / 0xEF = end. Status
-  always reads 0x02 (write ready, read not busy).
+  reads 0x02 (write ready, read not busy).
+- A parameter write lands when the program in the DSP reads that slot (tms57002asm.reads: in every sample for certain). A write to
+  another slot stays stuck (`dsp.stuck`), and the next one, to whatever slot, is stored with the stuck one's data instead of its own
+  (`dsp.spoiled` lists them). A host read of the stuck slot frees it: the write lands. A host read needs the ending that every program
+  here has (lacc c(ff) ... lpc c*). Without it the write to c(ff) that starts the read stays stuck too, and the status says busy.
+  conftest.py fails every test in which a write was spoiled or left stuck, unless it sets `dsp.may_stick`. Not measured, so on the
+  safe side: that a stuck write outlives a program load, that a host read of another slot does not help, and that the chip always
+  takes all of the stuck data (it was the whole word or a part).
 - 24C08 I2C EEPROM on P3.4 (SDA) / P3.5 (SCL), 1 KB, 16-byte pages.
 - Keys: a code from the firmware's key map (0x28 EFFECT ...) held on the P1 matrix (row nibble / column nibble): it ties its
   lines together, so all of them are low when the port drives one low.
@@ -29,6 +36,11 @@ behaviour (a known difference: a coefficient write always lands here, on the chi
 from __future__ import annotations
 
 import collections
+import pathlib
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'src/dsp'))
+import tms57002asm  # noqa: E402
 
 PSW, ACC, B_, SP, DPL, DPH = 0xD0, 0xE0, 0xF0, 0x81, 0x82, 0x83
 P0, P1, P2, P3 = 0x80, 0x90, 0xA0, 0xB0
@@ -142,46 +154,66 @@ class I2CEeprom:
 
 class Dsp:
     """Host side of a TMS57002 as the 8051 drives it."""
+    all: list[Dsp] = []  # every one made, for conftest.py
 
     def __init__(self):
         self.coef = [0] * 256
+        self.pmem = [0] * 258  # the program memory: a load shorter than 258 words leaves the rest
         self.prog = []
+        self.reads: frozenset[int] = frozenset()  # what the program reads
+        self.host = False  # it answers host reads
+        self.stuck = None  # (slot, word) of a write that waits for a read that does not come
+        self.spoiled = []  # (slot, its word, the stuck write that took its place)
+        self.may_stick = False
         self.cmd = None
         self.buf = []
-        self.addr = 0
+        self.addr = None
         self.rd = []
+        self.busy = False
         self.writes = []  # (addr, word) parameter writes, in order
         self.loads = []  # every program load, in order: a list of 3-byte words each
+        Dsp.all.append(self)
+
+    def runs(self, words):
+        """The program in the DSP from now on (also for tests that want another one there than was loaded)."""
+        self.pmem[: len(words)] = words[:258]
+        code = self.pmem[2:]
+        self.reads = frozenset(tms57002asm.reads(code))
+        self.host = 0x4805FF in code and 0x018800 in code[code.index(0x4805FF) :]
+        if self.stuck and self._lands(self.stuck[0]):
+            self.coef[self.stuck[0]] = self.stuck[1]
+            self.stuck = None
+
+    def _lands(self, slot):
+        return self.host if slot == 0xFF else slot in self.reads
 
     def command(self, v):
-        self.cmd, self.buf = v, []
+        if self.cmd == 0x66:
+            self.runs(self.prog)
+        self.cmd, self.buf, self.addr = v, [], None
+        self.busy = False
         if v == 0x66:
             self.prog = []
-            self.nload = 0
             self.loads.append(self.prog)
         if v == 0x62:
             self.addr = 0
         if v == 0xFE:
-            w = self.coef[(self.coef[0xFF] >> 24) & 0xFF]
+            self.busy = not self.host
+            w = self.coef[(self.coef[0xFF] >> 24) & 0xFF] if self.host else 0xFFFFFFFF
             self.rd = [(w >> 24) & 0xFF, (w >> 16) & 0xFF, (w >> 8) & 0xFF, w & 0xFF]
 
     def data(self, v):
         c = self.cmd
-        if c == 0xEA:
-            if self.buf == [] and not hasattr(self, "_haveaddr"):
-                self.addr, self._haveaddr = v, True
-                return
+        if c == 0xEA and self.addr is None:
+            self.addr = v
+        elif c in (0xEA, 0x62):
             self.buf.append(v)
             if len(self.buf) == 4:
                 w = int.from_bytes(bytes(self.buf), "big")
-                self._set(self.addr, w)
-                self.writes.append((self.addr, w))
-                self.addr = (self.addr + 1) & 0xFF
-                self.buf = []
-        elif c == 0x62:
-            self.buf.append(v)
-            if len(self.buf) == 4:
-                self._set(self.addr, int.from_bytes(bytes(self.buf), "big"))
+                if c == 0x62:
+                    self.coef[self.addr] = w
+                else:
+                    self.write(self.addr, w)
                 self.addr = (self.addr + 1) & 0xFF
                 self.buf = []
         elif c == 0x66:
@@ -190,15 +222,24 @@ class Dsp:
                 self.prog.append(int.from_bytes(bytes(self.buf), "big"))
                 self.buf = []
 
-    def _set(self, a, w):
-        self.coef[a] = w
+    def write(self, slot, w):
+        """A parameter write by the chip's rule."""
+        self.writes.append((slot, w))
+        if self.stuck:
+            at, old = self.stuck
+            self.stuck = None
+            if slot == 0xFF and w >> 24 == at and self.host:  # the host reads that slot
+                self.coef[at] = old
+            else:
+                self.spoiled.append((slot, w, (at, old)))
+                w = old
+        if self._lands(slot):
+            self.coef[slot] = w
+        else:
+            self.stuck = (slot, w)
 
     def read(self):
         return self.rd.pop(0) if self.rd else 0
-
-    def endcmd(self):
-        if hasattr(self, "_haveaddr"):
-            del self._haveaddr
 
 
 class Board:
@@ -303,7 +344,7 @@ class Board:
     def xrd(self, addr):
         lo = addr & 0xFF
         if lo == 0x00:
-            return 0x02
+            return 0x03 if self.dsp.busy else 0x02
         if lo == 0x10:
             return self.dsp.read()
         return 0xFF
@@ -311,7 +352,6 @@ class Board:
     def xwr(self, addr, v):
         lo = addr & 0xFF
         if lo == 0x20:
-            self.dsp.endcmd()
             self.dsp.command(v)
         elif lo == 0x10:
             self.dsp.data(v)

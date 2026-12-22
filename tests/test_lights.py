@@ -7,7 +7,7 @@ import pytest
 import build_fw303 as B
 from test_fw303 import CH, KC, LABEL, PAGE, boot, built, eeprom, image, shown, ticks  # noqa: F401
 from test_ux import (
-    BEATT, BSEED, DSEED, P, SEQF, SEQSP, STEPMS, goto, idle, key, random_values, rom, send, turn, with_slots)
+    BEATT, BSEED, DSEED, P, SEQF, SEQSP, STEPMS, goto, key, random_values, rom, send, turn, with_slots)
 
 STEPL = 0x52
 
@@ -139,7 +139,7 @@ def test_store_light_is_a_used_slot_on_show(image):
     assert lights(b)[0] == set()
     b.run_ms(1900)
     assert shown(b)[1] == CH('P') and lights(b)[0] == {'STORE'}
-    idle(b)
+    key(b, 'EDIT B')
     assert lights(b)[0] == set()
 
 
@@ -153,11 +153,14 @@ def test_page_lights(image):
         key(b, 'EDIT B', 30)
         assert lights(b)[0] == ({'EQ HI'} if page == 'CU' else set())
         key(b, name, 30)
-        b.run_ms(3000)                                       # idle
+        send(b, 0xFA, ms=900)
+        b.iram[0x67], b.iram[0x1D] = 0, 1                    # nobody there for 10 s, the sequencer started: the steps
+        b.run_ms(20)
         assert lights(b)[0] == set() and b.iram[PAGE] == P[page]
         b.wheel(1)
         b.run_ms(20)
         assert lights(b)[0] == {name}
+        send(b, 0xFC, ms=20)
         key(b, 'EDIT B', 30)
 
 

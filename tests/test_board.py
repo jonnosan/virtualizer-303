@@ -327,7 +327,7 @@ def test_eeprom_byte_time(image, built):
     at = []
     b.hooks[S(built[1], 'i2c_rd')] = lambda b: at.append(b.cycles)
     ask(b, mon.eeload(0, 100), ms=300)
-    assert len(at) == 300 and (at[-1] - at[0]) / 299 < 300                 # with the DSP's side of it
+    assert len(at) == 301 and (at[-1] - at[0]) / 300 < 350                 # with the DSP's side of it and rm_word; one to end the read
     at.clear()
     b.midi_in(bytes([0xB0, 118, 0]))
     b.run_ms(60)
@@ -374,6 +374,9 @@ def test_no_midi_byte_is_lost_under_load(image, program):
     b = boot(image, eeprom(marker=0xFF), ms=1000)
     b.midi_in(bytes([0xC0, program]))
     b.run_ms(100)
+    b.press(0x42)                                       # the tempo's page: on Pr, all that programs 2 and 4 would show, the wheel
+    while b.iram[0x4C] != [p.label for p in build_fw303.PAGES].index('tE'):             # changes the program
+        b.press(0x14)
     b.midi_in(bytes([0xB0, 104, 127, 0xB0, 108, 60, 0xB0, 109, 66 if program else 0]))
     b.run_ms(30)
     for i in range(60):
@@ -389,7 +392,7 @@ def test_no_midi_byte_is_lost_under_load(image, program):
         b.run_ms(45)
     b.key = 0
     b.run_ms(100)
-    assert lost(b) == 0 and not b.rxq
+    assert lost(b) == 0 and not b.rxq and b.iram[0x79] == program
     assert b.max_sp <= 0xFB, hex(b.max_sp)
 
 
@@ -419,8 +422,8 @@ def drum_flood(image, program, kind, load, ms=2000):
 @pytest.mark.parametrize('kind', ['hits', 'CCs'])
 @pytest.mark.parametrize('program', [1, 2, 3, 4])
 def test_drum_floods(image, program, kind):
-    """The manual's 'Known limits': at 80 % of a full line nothing is lost; on a full line of nothing else a few per cent may be,
-    and the firmware goes on."""
+    """Random notes 35-81, of which most have no drum: at 80 % of a full line nothing is lost; on a full line of nothing else a few
+    per cent may be, and the firmware goes on. (Only notes that have a drum lose more: the manual's 'Known limits'.)"""
     b, gone, _ = drum_flood(image, program, kind, 0.8)
     assert gone == 0 and b.max_sp <= 0xFB
     b, gone, sent = drum_flood(image, program, kind, 1)
@@ -428,4 +431,4 @@ def test_drum_floods(image, program, kind):
     if program in (1, 3):
         assert gone == 0
     b.take_tx()
-    assert ask(b, mon.ping()) == bytes([0x40, 3, 3, 3, 0])
+    assert ask(b, mon.ping()) == bytes([0x40, 3, 3, 3, 7])

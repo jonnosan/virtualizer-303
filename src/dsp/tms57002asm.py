@@ -164,6 +164,38 @@ def words(src):
     return w + [0] * (N_WORDS - len(w))
 
 
+def reads(instructions):
+    """The coefficient slots these instruction words (without ST0 and ST1) read in every sample: c(xx) and c*, up to the first branch,
+    bioz or idle. A host write to any other slot does not land: it stays stuck in the port and spoils the next one. Not counted: what is
+    only read behind a branch, or through a pointer CA that a calculation or a condition has set."""
+    out, ca, repeat = set(), 0, 1
+    for w in instructions:
+        cat1, cat2 = w >> 18, (w >> 11) & 0x7F
+        if cat1 == 0x3F:
+            if cat2 == 0x08 or cat2 >= 0x48:                    # idle; b bgz blz bnz bioz bv
+                break
+            if cat2 == 0x10:                                    # rptk n: the next one n + 1 times
+                repeat = (w & 0xFF) + 1
+                continue
+            ca = w & 0xFF if cat2 == 0x18 else None if cat2 == 0x40 else ca         # lcak; lcac
+        else:
+            one, two = ('%c' in OPS.get(k, '') for k in (('1', cat1), ('2', cat2)))
+            if one or two:
+                c_primary = w & 0x400
+                direct = c_primary and w & 0x100
+                step = bool(not direct and w & (0x80 if c_primary else 0x200))
+                for _ in range(repeat):
+                    slot = w & 0xFF if direct else ca
+                    if slot is not None and (one or cat2 == 0x31):                  # (sacc, smhc: written; lpc reads)
+                        out.add(slot)
+                    if step and ca is not None:
+                        ca = (ca + 1) & 0xFF
+            if cat2 == 0x08:                                    # lcaa
+                ca = None
+        repeat = 1
+    return out - {0xFF}
+
+
 def to_bytes(words):
     return b''.join(w.to_bytes(3, 'big') for w in words)
 

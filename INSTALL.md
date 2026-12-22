@@ -29,13 +29,14 @@ Do this with the original chip still in.
 | EEPROM address | Original firmware | 3.03 |
 |---|---|---|
 | 0x000-0x17F | the effect and variation numbers of all 100 presets, and the parameters of presets 1-23 | the eight setups |
+| 0x180-0x3E7 | the parameters of the other presets | [a program of your own](MANUAL.md#a-program-of-your-own), if you store one |
 | 0x3E8 | MIDI channel | MIDI channel of the 303 |
 | 0x3EA, 0x3EB | program change and controller switches | the same; read, never changed from the panel |
 | 0x3F9 | not used | MIDI channel of the drums |
 
 Fitting the chip and playing it writes nothing there. **Saving a setup does**, and because of how the presets are laid out,
 even one saved setup spoils several of them. The saves start only when you press STORE twice or send CC 117. Changing a
-channel on the pages `Ch` and `dC` writes those settings.
+channel on the pages `Ch` and `dC` writes those settings. A program of your own is written only by a computer that sends it.
 
 ### How
 
@@ -65,14 +66,14 @@ channel on the pages `Ch` and `dC` writes those settings.
 
 | Chip | File in [firmware/](firmware/) | Size | Checksum (sum of all bytes) |
 |---|---|---|---|
-| 27C512, W27C512 | `dsp1000p-303-3.03-27c512.bin` | 65,536 bytes | `00653410` |
-| 27C256 | `dsp1000p-303-3.03-27c256.bin` | 32,768 bytes | `00329A08` |
+| 27C512, W27C512 | `dsp1000p-303-3.03-27c512.bin` | 65,536 bytes | `0064E1FC` |
+| 27C256 | `dsp1000p-303-3.03-27c256.bin` | 32,768 bytes | `003270FE` |
 
 SHA-256:
 
 ```
-cba4712b3cedb4d7542dd5cdb72f46123dbd9460d94add55cabafc0a584a99ab  dsp1000p-303-3.03-27c512.bin
-4b36e3ee3439c7a9986ff279954cdbb657ab72fa5fa233ca4af4ca027455d1b3  dsp1000p-303-3.03-27c256.bin
+0a2f6ad41315dffe09aa278145e2ce31507214a41207901f760b2ed922492b39  dsp1000p-303-3.03-27c512.bin
+0b297ac274122dd46d580cb78d98d87086f8a3a5edbab3744451f13d45eb7fc7  dsp1000p-303-3.03-27c256.bin
 ```
 
 **Burn the files as they are.** The unit's board crosses data lines D3 and D4 on the way to the EPROM. These images are
@@ -108,10 +109,10 @@ The [quick start](MANUAL.md#quick-start) goes on from here.
 | What you see | What to try |
 |---|---|
 | Display dark or stuck | Power off, unplug. Check the chip's direction and its pins, then read it back in the programmer |
-| ` --`, but no note shown when you play | Wrong MIDI channel. Press ENGINE L, then EDIT B until `Ch` shows, and set it. 0 means off |
+| ` --`, but no sound when you play | Wrong MIDI channel, most likely (the display does not show notes). Press ENGINE L, then EDIT B until `Ch` shows, and set it. 0 means off |
 | Notes work, control changes do nothing | The stored controller switch is off. Send `F0 00 20 32 7F 07 48 02 02 6B 07 00 00 01 F7` |
 | Notes work, program changes do nothing | The stored program change switch is off. Send `F0 00 20 32 7F 07 48 02 02 6A 07 00 00 01 F7` |
-| The display shows the note, but there is no sound | Program 2 or 4 (drums only) is loaded: press ENGINE L and choose 0. Check OUT L and the operating level switches at the back |
+| The channel is right, but there is no sound | Program 2 or 4 (drums only) is loaded: press ENGINE L and choose 0. Check OUT L and the operating level switches at the back |
 | Still no sound in program 0 | EEPROM byte 0x3F8 may be 0, a developer setting that loads no sound program. Send `F0 00 20 32 7F 07 48 02 02 78 07 00 00 66 F7`, then switch off and on |
 
 The SysEx messages write one settings byte each; they take effect at once, except the last one.

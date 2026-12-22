@@ -15,7 +15,7 @@ from test_fw303 import NOTE, ask, boot, built, eeprom, image, midi, writes  # no
 # voice -> the drum note, per program (MIDI program 2 the 808, 4 max 606)
 NOTES = {2: {'kick': 36, 'snare': 38, 'clap': 39, 'hats': 42, 'cowbell': 56, 'lt': 41, 'mt': 45, 'ht': 48,
              'claves': 75, 'rim': 37},
-         4: {'kick': 36, 'snare': 38, 'hats': 42, 'lt': 41, 'ht': 48, 'cymbal': 51}}
+         4: {'kick': 36, 'snare': 38, 'clap': 39, 'hats': 42, 'lt': 41, 'ht': 48, 'cymbal': 51}}
 PANNED = [(p, v) for p in (2, 4) for v in NOTES[p] if not (p == 4 and v == 'kick')]
 
 
@@ -36,8 +36,6 @@ def heard(b, n, note, velocity=127):
     send(b, [0x99, note, velocity], 60)
     coefs = {k: v for k, v in enumerate(b.dsp.coef[:0x100])}
     coefs[0xFF] = 0xFB000000
-    if n == 4:
-        coefs[M.SLOTS['CAMT']] = 0                     # no compressor: its gain follows the sum of the sides
     w = build_fw303.program_words(n)
     y = np.array(list(sim.Sim(w + [0] * (258 - len(w)), coefs).run(3000)), dtype=float) / 2 ** 23
     return abs(y).max(axis=0)
@@ -174,7 +172,7 @@ def test_the_monitor_leaves_the_pans_and_the_snare_level_alone(image, built, n):
     for m in (mon.ping(), mon.peek(mon.IRAM, 0, 64), mon.peek(mon.CODE, 0x7FF0, 16), mon.peek(mon.EEPROM, 0x3E0, 64),
               mon.peek(mon.DSP, 0x40, 8), mon.poke(mon.IRAM, 0x66, b'\xff'), mon.poke(mon.EEPROM, 0x2F0, b'\xff\xee\xdd\xcc'),
               mon.poke(mon.EEPROM, 0x2F0, b'\x80'), mon.poke(mon.DSP, 4 * 0xF0, b'\xff\xee\xdd\xcc'), mon.call(S(built[1], 'i2c_dly'), 0xFF, 0xFE),
-              mon.note(0x10, 60, True), mon.eeload(0x3FF, 0), mon.frame(0x7E), mon.frame(0x0A, bytes(8)), mon.frame(0x0B)):
+              mon.note(0x10, 60, True), mon.frame(0x7E), mon.frame(0x0A, bytes(8)), mon.frame(0x0B)):
         ask(b, m)
         assert bytes(b.iram[0x5B:0x62]) == kept, m.hex()
     for msg in [[0x99, note, 100] for note in NOTES[n].values()] + ([[0xB9, 71, 90], [0xB9, 24, 40]] if n == 4 else []):

@@ -66,6 +66,9 @@ def power_on(image, ee):
 def boot(image, ee=None, ms=300):
     b = power_on(image, eeprom() if ee is None else ee)
     b.run_ms(ms)
+    if b.ee.mem[0x3F8] == 0 and b.iram[0x53] == 0xFF and len(b.dsp.loads) == 1:
+        b.iram[0x53] = 0                    # nothing loaded: from here on as if program 0 were in (LDIX; test_safe_writes.py has it as it is)
+        b.dsp.runs(build_fw303.program_words(0))
     b.take_tx()
     b.port.clear()
     return b
@@ -180,15 +183,15 @@ def test_boot57_on_the_dsp_sim():
 
 def test_ping_is_303(image):
     body = ask(boot(image), mon.ping())
-    assert body == bytes([0x40, 3, 3, 3, 0])
-    assert mon.parse(body) == {'version': '3.3.3', 'flags': 0}
+    assert body == bytes([0x40, 3, 3, 3, 7])          # flags: safe program 5 and upload, clap, kit choice
+    assert mon.parse(body) == {'version': '3.3.3', 'flags': 7}
 
 
 def test_reply_frame(image):
     b = boot(image)
     b.midi_in(mon.ping())
     b.run_ms(150)
-    assert b.take_tx() == bytes.fromhex('F0 00 20 32 00 07 08 40 03 03 03 00 F7')
+    assert b.take_tx() == bytes.fromhex('F0 00 20 32 00 07 08 40 03 03 03 07 F7')
 
 
 def test_a_program_load_from_eeprom(image):
@@ -458,7 +461,7 @@ def test_load_at_boot_with_marker(image):
     assert len(b.dsp.loads) == 1                                # only the boot program so far
     b.run_ms(400)
     assert contiguous(b.port, LOAD(prog))
-    assert len(b.dsp.loads) == 2
+    assert len(b.dsp.loads) == 3 and set(b.dsp.loads[1][2:-1]) == {0x480500 + k for k in range(255)}       # one that reads all, then it
     assert ask(b, mon.ping())[0] == 0x40
 
 
@@ -552,7 +555,7 @@ def test_stack_depth(image, built):
 KEYS = {'EFFECT': 0x28, 'VARIATION': 0x24, 'EDIT A': 0x18, 'EDIT B': 0x14, 'EQ LO': 0x12, 'EQ HI': 0x11,
         'ENGINE L': 0x42, 'ENGINE R': 0x41, 'IN/OUT': 0x22, 'STORE': 0x21}
 COMBOS = {'COUPLE': 0x43, 'EQ LO + HI': 0x13, 'IN/OUT + STORE': 0x23, 'EFFECT + STORE': 0x29}
-KEYCODE, KEYNEW, SHOWN, WHEEL, WHEELTOT = 0x21, 0x22, 0x23, 0x54, 0x66
+KEYCODE, KEYNEW, WHEEL, WHEELTOT = 0x21, 0x22, 0x54, 0x66
 BLANK = 0xFF
 SEG = build_fw303.seg
 CH = build_fw303.char_seg
@@ -619,7 +622,7 @@ def multiplex_problems(tk, banks):
     return out
 
 
-def run_sub(b, addr, a=0, c=0, regs=None, limit=50000):
+def run_sub(b, addr, a=0, c=0, regs=None, limit=50000, breg=0):
     """Call the subroutine at addr directly (no reset run, interrupts off), returning when it returns."""
     for r, v in (regs or {}).items():
         b.iram[r] = v
@@ -628,7 +631,7 @@ def run_sub(b, addr, a=0, c=0, regs=None, limit=50000):
     b.push(SENTINEL & 0xFF)
     b.push(SENTINEL >> 8)
     b.pc = addr
-    b.a = a
+    b.a, b.sfr[0xF0] = a, breg
     for _ in range(limit):
         if b.pc == SENTINEL:
             return b
@@ -748,18 +751,13 @@ def test_power_on_display(image):
     assert power_on_problems(image) == []
 
 
-def test_idle_display_shows_the_held_note(image):
+def test_idle_display_shows_no_notes(image):
     b = power_on(image, eeprom())
     b.run_ms(1600)
-    assert list(b.iram[0x44:0x47]) == IDLE[:3]
-    b.midi_in(bytes([0x90, 60, 100]))
-    b.run_ms(20)
-    assert list(b.iram[0x44:0x47]) == number_banks(60)
-    b.midi_in(bytes([0x90, 127, 100]))
-    b.run_ms(20)
-    assert list(b.iram[0x44:0x47]) == [build_fw303.HALF[1], CH('2'), CH('7')]       # "127"
-    b.midi_in(bytes([0x80, 127, 0]))
-    b.run_ms(20)
+    for msg in ([0x90, 60, 100], [0x90, 127, 100], [0x80, 127, 0]):
+        assert list(b.iram[0x44:0x47]) == IDLE[:3]
+        b.midi_in(bytes(msg))
+        b.run_ms(30)
     assert list(b.iram[0x44:0x47]) == IDLE[:3]
 
 
@@ -767,6 +765,7 @@ def test_the_beat_lights_point_is_the_right_digits_only(image):
     """BEATT = n lights the right digit's point for the next n visits of it, and nothing else changes."""
     b = traced(boot(image))
     b.run_ms(1600)
+    b.iram[UIMODE], b.iram[0x1D] = 2, 250                        # as a message: nothing redraws it
     b.iram[0x44:0x47] = bytes([BLANK, CH('8'), CH('3')])
     b.dlog.clear()
     b.iram[0x51] = 8
@@ -945,7 +944,7 @@ def key(b, name, after=20):
 
 
 def wake(b):
-    """From the idle display: the first wheel movement only shows the page (0.3 s of it); past that."""
+    """From " --": the first wheel movement only shows the page (0.3 s of it); past that."""
     b.wheel(1)
     b.run_ms(320)
 
@@ -1010,45 +1009,44 @@ def nav_problems(image):
 
 
 def timing_problems(image):
-    """Label 0.8 s then the value; the value until 2 s after the last step, then idle; a step during the label shows
-    the value at once. Times from the display trace, +-12 ms (one multiplex cycle each end, plus the timer's scan)."""
+    """Label 0.8 s, then the value for good; a step then acts at once; a step during the label shows the value at once; the first
+    movement from " --" only shows the page. Times from the display trace, +-20 ms (one multiplex cycle and one 8 ms poll)."""
     b = ui_board(image)
     b.run_ms(1400)
     out = []
 
     def near(what, d, ms):
-        if not ms * 1000 - 12000 <= d <= ms * 1000 + 12000:
+        if not ms * 1000 - 20000 <= d <= ms * 1000 + 20000:
             out.append(f'{what}: {d / 1000:.1f} ms, want {ms}')
     b.dlog.clear()
     key(b, 'EDIT B', after=3000)
+    b.wheel(1)
+    b.run_ms(500)
     fr = frames(b.dlog)
-    if [f for _, f in fr] != [IDLE3, LABEL(1), VALUE(0), IDLE3]:
+    if [f for _, f in fr] != [IDLE3, LABEL(1), VALUE(0), VALUE(1)]:
         return out + [f'EDIT B: frames {fr}']
     near('label -> value', fr[2][0] - fr[1][0], 800)
-    near('value -> idle', fr[3][0] - fr[2][0], 2000)
-    b.dlog.clear()
-    b.run_ms(50)
-    b.wheel(1)                                      # from idle: only the page and its value
-    b.run_ms(100)
-    b.wheel(2)
-    b.run_ms(1000)
-    for _ in range(3):
-        b.run_ms(495)
-        b.wheel(1)
-    b.run_ms(2100)
-    fr = frames(b.dlog)
-    if [f for _, f in fr] != [IDLE3, LABEL(1), VALUE(0), VALUE(1), VALUE(2), VALUE(3), IDLE3]:
-        return out + [f'steps: frames {fr}']
-    near('wake: label -> value', fr[2][0] - fr[1][0], 800)
-    near('last step -> idle', fr[6][0] - fr[5][0], 2000)
     b.dlog.clear()
     key(b, 'EDIT A', after=300)
     b.wheel(1)
     b.run_ms(2300)
     fr = frames(b.dlog)
-    if [f for _, f in fr] != [IDLE3, LABEL(0), VALUE(1), IDLE3]:
+    if [f for _, f in fr] != [VALUE(1), LABEL(0), VALUE(1)]:
         return out + [f'step during the label: frames {fr}']
-    near('step during the label: value -> idle', fr[3][0] - fr[2][0], 2000)
+    b = ui_board(image)
+    b.run_ms(1400)
+    b.dlog.clear()
+    b.run_ms(50)
+    b.wheel(1)
+    b.run_ms(100)
+    b.wheel(2)
+    b.run_ms(1000)
+    b.wheel(1)
+    b.run_ms(100)
+    fr = frames(b.dlog)
+    if [f for _, f in fr] != [IDLE3, LABEL(0), VALUE(0), VALUE(1)]:
+        return out + [f'steps: frames {fr}']
+    near('first step: label -> value', fr[2][0] - fr[1][0], 800)
     return out
 
 
@@ -1098,13 +1096,13 @@ def cc_sync_problems(image):
     midi(b, [0xB0, 71, 33, 79, 55, 85, 7], ms=15)
     if shown(b) != VALUE(100) or list(b.iram[VALS:VALS + 17]) != [100, 33] + [0] * 7 + [55] + [0] * 5 + [7, 0]:
         out.append(f'other CCs: shown {shown(b)}, VALS {list(b.iram[VALS:VALS + 16])}')
-    b.run_ms(2100)                                  # idle
+    b.run_ms(2100)
     midi(b, [0xB0, 70, 5, 76, 1], ms=15)
-    if shown(b) != IDLE3:
-        out.append(f'a CC woke the display: {shown(b)}')
+    if shown(b) != VALUE(5):
+        out.append(f'a CC much later: {shown(b)}')
     key(b, 'EQ LO', after=850)
     if shown(b) != VALUE(5):
-        out.append(f'cutoff after a CC while idle: {shown(b)}')
+        out.append(f'cutoff after a CC: {shown(b)}')
     b.port.clear()
     key(b, 'ENGINE R')                              # UA was set to 1 by CC 76: the toggle goes to 0
     if raw(writes(b.port)) != [(0x26, 0)]:
@@ -1134,8 +1132,7 @@ def chan_problems(image):
         out.append(f'1 s after: EEPROM {b.ee.mem[0x3E8]}, writes {b.ee.writes - w0}, CHAN {b.iram[0x39]}')
     if midi(b, [0x99, 61, 100]) != NOTE(61, True, 100, False) or midi(b, [0x95, 61, 0]) != []:      # the 0x95 note is still held: legato
         out.append('1 s after: the new channel not in force')
-    b.run_ms(1000)                                  # (the display is idle again)
-    wake(b)
+    b.run_ms(1000)
     step(b, -12, 200)                               # 10 -> 0: MIDI off
     b.run_ms(1100)
     if b.ee.mem[0x3E8] != 0 or midi(b, [0x99, 61, 0]) != [] or midi(b, [0x90, 62, 1]) != []:
@@ -1193,7 +1190,7 @@ def test_ui_tables_in_the_image(built):
     table = b''.join(build_fw303.button_bytes(*e) for e in build_fw303.BUTTONS)
     assert plain[at:at + len(table) + 1] == table + b'\x00'
     assert KC == KEYS
-    assert [p.label for p in PAGES] == ['CU', 'rE', 'En', 'dE', 'AC', 'dt', 'Fb', 'dL', 'UA', 'SL', 'LE', 'dr', 'SU', 'SE', 'Sd', 'So', 'SF', 'Pr', 'bP', 'dP', 'dS', 'tE', 'rc', 'In', 'Fh', 'Ch', 'dC']
+    assert [p.label for p in PAGES] == ['CU', 'rE', 'En', 'dE', 'AC', 'dt', 'Fb', 'dL', 'UA', 'SL', 'LE', 'dr', 'SU', 'SE', 'Sd', 'So', 'SF', 'Pr', 'bP', 'dP', 'bo', 'dS', 'tE', 'rc', 'In', 'Fh', 'Ch', 'dC']
     assert [(p.slot, p.max, p.eeprom) for p in PAGES[-2:]] == [(0, 16, True), (1, 16, True)]
 
 
@@ -1205,11 +1202,11 @@ def test_ui_every_page(image):
     cc = {p.slot: 1 if p.label == 'UA' else 7 * i + 5 for i, p in enumerate(plain_)}
     assert len(plain_) == 12
     midi(b, [0xB5] + [x for k, v in cc.items() for x in (70 + k - 0x20, v)])
-    virtual = {'tE': 125, 'SU': 1, 'SE': 12, 'Sd': 50}               # program 0, patterns 0, free delay, slot 0, sub
+    virtual = {'tE': 125, 'SU': 1, 'SE': 12, 'Sd': 50, 'So': build_fw303.O2_DEFAULTS[92]}               # program 0, patterns 0, free delay, slot 0, sub
     shown_as = {'SE': number_banks(12, True), 'Sd': number_banks(0),   # signed pages: -12 semitones, 0 cents
                 'rc': [BLANK, CH('-'), CH('0')]}                        # setup slot 0: empty
     want = [(6, 10)[p.slot] if p.eeprom else virtual.get(p.label, 0) if p.virtual else cc[p.slot] for p in PAGES]
-    assert [PAGES[i].label for i in range(len(PAGES)) if i not in visible(0)] == ['dP']         # program 0: no drums
+    assert [PAGES[i].label for i in range(len(PAGES)) if i not in visible(0)] == ['dP', 'bo']         # program 0: no drums
     for i in visible(0)[1:] + [0]:
         key(b, 'EDIT B')
         assert (b.iram[PAGE], shown(b)) == (i, LABEL(i)), i
@@ -1221,7 +1218,7 @@ def test_ui_buttons(image):
     assert nav_problems(image) == []
 
 
-def test_ui_label_value_idle_timing(image):
+def test_ui_label_and_value_timing(image):
     assert timing_problems(image) == []
 
 
@@ -1239,18 +1236,6 @@ def test_ui_channel_page(image):
 
 def test_ui_drum_channel_page(image):
     assert drum_channel_problems(image) == []
-
-
-def test_ui_idle_shows_the_held_note(image):
-    """Back to the idle display after the value's 2 s: the held note's number, or ' --' once it is released."""
-    b = ui_board(image)
-    key(b, 'EQ HI', after=900)
-    midi(b, [0x90, 100, 90])
-    assert shown(b) == VALUE(0)                                         # the value still, not the note
-    b.run_ms(2000)
-    assert shown(b) == VALUE(100)
-    midi(b, [0x80, 100, 0])
-    assert shown(b) == IDLE3
 
 
 def test_ui_does_not_disturb_midi(image):

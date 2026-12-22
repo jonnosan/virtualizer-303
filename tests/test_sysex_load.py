@@ -178,9 +178,10 @@ def test_a_program_change_brings_the_normal_program_back(image, ran, to, ended):
 
 @pytest.mark.parametrize('ran', [0, 2, 4])
 def test_notes_and_ccs_write_as_program_0_after_it(image, ran):
+    """(With one that reads what program 0 reads; test_safe_writes.py has others.)"""
     b, ref = normal(image, ran), normal(image, 0)
     b.midi_in(bytes([0x90, 50, 100]))                                       # held through the load: forgotten
-    load(b, words())
+    load(b, B.program_words(0))
     b.run_ms(20)
     n = len(b.dsp.loads)
     b.port.clear()

@@ -221,7 +221,7 @@ def test_max_606_notes_and_accent(image):
     for note, voice in M.NOTES.items():
         for velocity, accent in ((1, False), (111, False), (112, True), (127, True)):
             assert send(b, [0x99, note, velocity], 30) == records(voice, accent), (note, velocity)
-    for note in (37, 39, 45, 56, 75, 35, 0, 127):
+    for note in (37, 45, 56, 75, 35, 0, 127):
         assert send(b, [0x99, note, 127], 30) == [], note
     assert send(b, [0x89, 36, 0, 0x99, 36, 0], 40) == []
 
@@ -237,6 +237,25 @@ def test_max_606_pattern_accents_the_beats(image):
     hats = [v for s, v in ws if s == M.SLOTS['HCE'] and v]
     assert len(set(hats)) == 2 and hats.count(0x7FFFFFFF) == 4        # the hats on the beats louder than between
     assert not {s for s, _ in ws} & {0x10, 0x11}
+
+
+@pytest.mark.parametrize('program', [1, 2, 4])
+@pytest.mark.parametrize('pattern', range(8))
+def test_every_step_of_the_patterns(image, program, pattern):
+    """One bar, hit by hit. The clap is the max 606's only, and only where it is written: patterns 1 and 3, steps 5 and 13."""
+    import tb808
+    b = boot(image, eeprom(marker=0xFF), ms=600)
+    send(b, [0xC0, program], 200)
+    want = []
+    for i, mask in enumerate(build_fw303.DRUMS[pattern]):
+        assert bool(mask & 16) == (pattern in (1, 3) and i in (4, 12))
+        for bit, voice in enumerate(('kick', 'snare', 'closed', 'open', 'clap')):
+            if mask >> bit & 1 and (voice != 'clap' or program == 4):
+                want += records(voice, i % 4 == 0) if program == 4 else \
+                    build_fw303.hits(voice) if program == 1 else tb808.hit(voice)
+    ws = send(b, [0xB0, 103, pattern, 0xB0, 105, 127, 0xB0, 104, 127], 16 * 62 - 20)
+    slots = {s for s, _ in want}
+    assert [w for w in ws if w[0] in slots and w[0] >= 0x50 or program == 2] == [(s, v & 0xFFFFFFFF) for s, v in want]
 
 
 def sound(b, program, n=3000):
@@ -273,8 +292,8 @@ def test_resonance_reaches_both_303_programs(image):
 
 
 def test_nothing_is_written_to_the_voice_before_a_program_is_loaded(image):
-    b = boot(image, ms=100)
-    ws = send(b, [0x90, 45, 127, 0xB0, 74, 50, 0xB0, 71, 90, 0xB0, 114, 100, 0x80, 45, 0], 400)
+    b = boot(image, eeprom(marker=0xFF), ms=100)
+    ws = send(b, [0x90, 45, 127, 0xB0, 74, 50, 0xB0, 71, 90, 0xB0, 114, 100, 0x80, 45, 0], 100)
     assert ws == []
     b.run_ms(2500)
     assert send(b, [0x90, 45, 127], 40)

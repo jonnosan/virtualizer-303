@@ -117,9 +117,10 @@ PAGES = [
     Page('Sd', 10, 100, False, 'second oscillator detune, -50..+50 cents', True, True),
     Page('So', 11, 127, False, 'second oscillator level on OUT R', True),
     Page('SF', 12, 127, False, 'second oscillator level into the filter', True),
-    Page('Pr', 0, 4, False, 'program: 0 303, 1 303-lite saw + 606, 2 808, 3 303-lite square + 606, 4 max 606', True),
+    Page('Pr', 0, 5, False, 'program: 0 303, 1 303-lite saw + 606, 2 808, 3 303-lite square + 606, 4 max 606, 5 stored', True),
     Page('bP', 1, 7, False, 'bass pattern', True, marks=True),
     Page('dP', 2, 7, False, 'drum pattern', True, marks=True),
+    Page('bo', 13, 1, False, 'the drum box of programs 1 and 3: 0 606, 1 808', True),
     Page('dS', 3, 8, False, 'delay sync, 0 = free', True),
     Page('tE', 4, 199, False, 'tempo, BPM', True),
     Page('rc', 5, 7, False, 'saved setups: ENGINE R loads, STORE saves; 0 = the power-on sound', True, marks=True),
@@ -190,9 +191,16 @@ BUTTON_SIZE = 3                     # key code, action, argument
 
 def page_programs(p: Page) -> int:
     """Bit n: MIDI program n responds to the page. A coefficient page: the program reads the coefficient the 8051 writes
-    for it. The others by what fw303.asm does with them."""
+    for it. The others by what fw303.asm does with them. Program 5, the one in the EEPROM, has program 0's pages."""
+    n = _rom_page_programs(p)
+    return n | (n & 1) << USER_PROGRAM
+
+
+def _rom_page_programs(p: Page) -> int:
     if p.eeprom or p.label in ('Pr', 'tE', 'rc'):
         return (1 << NPROG) - 1
+    if p.label == 'bo':
+        return sum((KIT_OF[n] == 1) << n for n in range(NPROG))
     if p.label == 'dP':
         return sum((KIT_OF[n] != 0) << n for n in range(NPROG))
     if p.label == 'bP' or not p.virtual:                                        # c(10): the note, so a 303 voice
@@ -219,7 +227,7 @@ def check_ui() -> None:
     for p in PAGES:
         if len(p.label) != 2 or any(char_seg(c) == 0xFF for c in p.label):
             raise SystemExit(f'page {p}: the label needs two characters the font has')
-        if not (0 <= p.slot <= 12 if p.virtual else 0 <= p.slot <= 3 if p.eeprom else 0x20 <= p.slot <= 0x30):
+        if not (0 <= p.slot <= 13 if p.virtual else 0 <= p.slot <= 3 if p.eeprom else 0x20 <= p.slot <= 0x30):
             raise SystemExit(f'page {p}: slot out of range')
         if not 1 <= p.max <= (199 if p.virtual else 127):
             raise SystemExit(f'page {p}: max 1..127 (value << 24 stays a positive fraction)')
@@ -270,9 +278,10 @@ VMAP = {0: (0x14, 0), 1: (0x15, 1), 2: (0x17, 2), 3: (0x1A, 3), 6: (0x36, 6), 10
         4: (0x48, 7), 5: (0x49, 8), 13: (0x33, 2), 14: (0x32, 4), 15: (0x31, 4), 16: (0x4A, 2)}       # CC 83 accent depth, CC 84 discharge, CC 85 charge
 # the panel's power-up values (0-127) for the slots 0x20 + i (CC 70 + i): cutoff, resonance, env mod, filter decay, delay time,
 # delay feedback, wave, slide, level, amplitude decay, accent level, drive (8 = unity), output level, accent depth, discharge,
-# charge; then CC 86 (the delay level) and up: 0
+# charge; then CC 86, the delay level
 UI_DEFAULTS = [50, 60, 70, 60, 70, 40, 0, 60, 100, 110, 50, 8, 127, 40, 105, 95,
-               0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+               0]
+O2_DEFAULTS = {89: 127, 90: 52, 92: 26, 94: 64, 95: 0}          # the second oscillator's, as CC values (fw303.asm o2_defaults)
 
 
 def _exp(v: int, lo: float, hi: float) -> float:
@@ -300,11 +309,12 @@ def curve_code(c: int) -> int:
 
 
 # ---- a saved setup (fw303.asm slot_poll): (IRAM address, largest value) in the order saved --------------------------------
-# STEPMS is saved less 50; of SEQSP and SEQF only the pattern (bits 4-6). Not saved: MIDI channels (settings of their own),
+# STEPMS is saved less 50; of SEQSP and SEQF only the pattern (bits 4-6), of SEQF also bit 7, the kit of programs 1 and 3 (0 = 606,
+# as in setups from before there was a choice). Not saved: MIDI channels (settings of their own),
 # drum knobs and pans (most live in the DSP only), FX mode, running, held notes.
-SOUND = [(0x79, 4), (0x7A, 1), (0x7B, 48), (0x7C, 100), (0x7D, 127), (0x7E, 127),      # PROG, the second oscillator
+SOUND = [(0x79, 5), (0x7A, 1), (0x7B, 48), (0x7C, 100), (0x7D, 127), (0x7E, 127),      # PROG, the second oscillator
          (0x7F, 127), *((0x24 + i, 127) for i in range(17)),                           # INLEV; VALS, DLVL
-         (0xC4, 127), (0xC5, 127), (0xC6, 8), (0x12, 200), (0x0A, 0x70), (0x0B, 0x70),  # BSEED DSEED DSYNC STEPMS SEQSP SEQF
+         (0xC4, 127), (0xC5, 127), (0xC6, 8), (0x12, 200), (0x0A, 0x70), (0x0B, 0xF0),  # BSEED DSEED DSYNC STEPMS SEQSP SEQF
          (0xD1, 0xD4), (0xD2, 127), (0xD3, 127), (0xD7, 127),                          # LFO 1: target and shape, rate, depth, base
          (0xD8, 0xD4), (0xD9, 127), (0xDA, 127), (0xDE, 127)]                          # LFO 2
 SLOT_SIZE, SLOT_MARK, SLOT_SUM0 = 48, 0xD5, 0x5A
@@ -360,6 +370,7 @@ def step_ms(v: int) -> int:
 PROGRAMS = ('303 (tb303.asm)', '303-lite saw + 606 (tb303x606.asm)', '808 (tb808.asm)',
             '303-lite square + 606 (tbsq606.asm)', 'max 606 (tbmax606.asm)')   # by MIDI program number
 NPROG = len(PROGRAMS)
+USER_PROGRAM = 5                            # the one in the EEPROM (fw303.asm p5_load, tests/user_program.py)
 # program -> drum kit: 0 none, 1 the 606 (programs 1 and 3), 2 the 808, 3 max 606. fw303.asm get_kit.
 KIT_OF = (0, 1, 2, 1, 3)
 
@@ -394,18 +405,18 @@ def voice_words() -> list[int]:
     return program_words(0)
 
 
-# 16 drum steps each: bit 0 kick, 1 snare, 2 closed hat, 3 open hat; written as four 16-character rows
-def _drums(kick: str, snare: str, closed: str, opened: str) -> list[int]:
-    rows = (kick, snare, closed, opened)
+# 16 drum steps each: bit 0 kick, 1 snare, 2 closed hat, 3 open hat, 4 clap (played by the max 606 only); a 16-character row for each
+def _drums(kick: str, snare: str, closed: str, opened: str, clap: str = '.' * 16) -> list[int]:
+    rows = (kick, snare, closed, opened, clap)
     assert all(len(r) == 16 for r in rows), rows
     return [sum((r[i] == 'x') << bit for bit, r in enumerate(rows)) for i in range(16)]
 
 
 DRUMS = [
     _drums('x...x...x...x...', '....x.......x...', 'x.x.x.x.x.x.x.x.', '......x.......x.'),
-    _drums('x...x...x...x...', '....x.......x...', 'xx.xxx.xxx.xxx.x', '..x...x...x...x.'),
+    _drums('x...x...x...x...', '....x.......x...', 'xx.xxx.xxx.xxx.x', '..x...x...x...x.', '....x.......x...'),
     _drums('x.....x.x.......', '....x.......x...', 'x.x.x.x.x.x.x.x.', '................'),
-    _drums('x...x...x...x...', '................', '..x...x...x...x.', '................'),
+    _drums('x...x...x...x...', '................', '..x...x...x...x.', '................', '....x.......x...'),
     _drums('x.........x.....', '....x.......x..x', 'x.xxx.xxx.xxx.xx', '................'),
     _drums('x..x..x...x..x..', '....x.......x...', 'xxxxxxxxxxxxxx.x', '..............x.'),
     _drums('x.x.......xx....', '....x.......x...', 'x.x.x.x.x.x.x.x.', '................'),
@@ -414,20 +425,16 @@ DRUMS = [
 
 
 def reads(source: str) -> set[int]:
-    """The coefficient slots a program's code reads: any c(xx) not only stored to, and the slots it points at (lcak xx,
-    then c*)."""
-    out = set()
-    for line in source.split('\n'):
-        code = line.split('#')[0].strip()
-        if code and not code.startswith('sacc'):
-            out |= {int(x, 16) for x in re.findall(r'c\(([0-9a-f]{2})\)', code)}
-            out |= {int(x, 16) for x in re.findall(r'\blcak ([0-9a-f]{2})\b', code)}
-    return out - {0xFF}
+    """The coefficient slots a program's code reads in every sample (tms57002asm.reads)."""
+    import tms57002asm
+    return tms57002asm.reads(tms57002asm.words(source)[2:])
 
 
-# HITTAB numbers: 606 0-3, the 808's 4-14, then max 606's voices normal (15-21) and accented (22-28)
+# HITTAB numbers: 606 0-3, the hats of the small kit as an 808 4-5, the 808's 6-16, then max 606's voices normal (17-24) and accented
+# (25-32)
 HIT_808 = ('kick', 'snare', 'clap', 'closed', 'open', 'cowbell', 'lt', 'mt', 'ht', 'claves', 'rim')
-HIT_NAMES = [('606', v) for v in ('kick', 'snare', 'closed', 'open')] + [('808', v) for v in HIT_808] + \
+HIT_NAMES = [('606', v) for v in ('kick', 'snare', 'closed', 'open')] + [('small808', v) for v in ('closed', 'open')] + \
+    [('808', v) for v in HIT_808] + \
     [(k, v) for k in ('max', 'maxacc') for v in gen_max606.VOICES]
 MAX_ACC_STEP = len(gen_max606.VOICES)       # accented record = normal record + this
 MAX_ACC_VEL = 112                           # max 606: a velocity of this or more plays the accented hit
@@ -519,6 +526,7 @@ def hit_ccs() -> list[tuple[int, int, int, str, int]]:
     import tb808 as K8
     num = {nv: i for i, nv in enumerate(HIT_NAMES)}
     out = [(num[('606', 'open')], 0, hits('open')[0][0], 'level', hits('open')[0][1]),
+           (num[('small808', 'open')], 0, hits808('open')[0][0], 'level', hits808('open')[0][1]),
            (num[('808', 'open')], 0, G8.SLOTS['HOE'], 'level', dict(K8.hit('open'))[G8.SLOTS['HOE']])]
     for voice in K8.TUNED:
         w = dict(K8.hit(voice))
@@ -559,6 +567,30 @@ def hits(voice: str) -> list[tuple[int, int]]:
     return [(k + G.KIT_BASE, v) for k, v in K.HIT[voice]]
 
 
+# ---- the small kit (programs 1 and 3) as an 808 ----------------------------------------------------------------------------------
+# The DSP programs stay as they are. Its kick, snare and hats are built like the 808 kit's, whose values fit: every setting with a control
+# takes the DRUMTAB table that the 808 program has under the same CC (drum_cc). Its own are only
+# - the kick's tune: the 808's kick slides from 52 to 44.5 Hz, this one cannot. 47.5 Hz fits best, 3 entries up in the 808's table;
+# - the hats' highpass, steeper since it does the work of the 808 program's two (kit_sync in fw303.asm has the value);
+# - the hats' hits, with the 808's trigger values. The 606's kick and snare hits serve both.
+KIT8_KK = 6                                 # CC steps, two an entry
+SLOT_KK, SLOT_HHP = 0x50, 0x7A
+
+
+def hits808(voice: str) -> list[tuple[int, int]]:
+    import gen_808 as G8
+    import tb808 as K8
+    v = dict(K8.hit(voice))
+    return [(0x7B, v[G8.SLOTS['HCE']]), (0x7C, 0)] if voice == 'closed' else [(0x7C, v[G8.SLOTS['HOE']])]
+
+
+def check_kit8() -> None:
+    """What drum_cc relies on: the 808's list has the CCs of the 606's in the same order, but for one more, 23, and those behind."""
+    a, b = ([cc for k, cc, *_ in drum_ccs() if k == kit] for kit in (1, 2))
+    if b[:len(a) + 1] != [x for x in a if x < 23] + [23] + [x for x in a if x > 23]:
+        raise SystemExit(f'DRUMCC1 and DRUMCC2 do not run side by side: {a} {b}')
+
+
 def _records(label: str, items) -> list[str]:
     out = [f'{label}_N = {len(items)}', f'{label}:']
     for k, v in items:
@@ -584,7 +616,18 @@ def lfo_rate(v: int) -> int:
 
 
 def lfo_sync(stepms: int) -> int:
-    return min(65535, round(8 * 65536 / max(stepms, 8)))
+    """STEPMS (50-250) -> phase step per tick for a cycle of one 16th (fw303.asm computes it: lfo_step, udiv)."""
+    return round(8 * 65536 / stepms)
+
+
+def bpm_ms(bpm: int) -> int:
+    """BPM 60-199 -> ms per 16th (fw303.asm d15000)."""
+    return round(15000 / bpm)
+
+
+def ms_bpm(ms: int) -> int:
+    """STEPMS (50-250) -> the BPM shown, held to 60-199 (fw303.asm bpm)."""
+    return min(199, max(60, round(15000 / ms)))
 
 
 def voice_inc() -> str:
@@ -598,15 +641,6 @@ def voice_inc() -> str:
     lines.append('LFORATE:                                ; CC value 0-95 -> phase step per 8 ms tick, hi lo')
     for i in range(0, 96, 8):
         lines.append('        .db     ' + ','.join(f'{x >> 8},{x & 255}' for x in (lfo_rate(v) for v in range(i, i + 8))))
-    lines.append('LFOSYNC:                                ; STEPMS -> phase step per tick for a cycle of one 16th, hi lo')
-    for i in range(0, 256, 8):
-        lines.append('        .db     ' + ','.join(f'{x >> 8},{x & 255}' for x in (lfo_sync(m) for m in range(i, i + 8))))
-    lines.append('BPMMS:                                  ; BPM 60-199 -> ms per 16th')
-    for i in range(60, 200, 10):
-        lines.append('        .db     ' + ','.join(str(round(15000 / v)) for v in range(i, i + 10)))
-    lines.append('MSBPM:                                  ; ms per 16th -> BPM, held to 60-199')
-    for i in range(0, 256, 16):
-        lines.append('        .db     ' + ','.join(str(min(199, max(60, round(15000 / max(m, 1))))) for m in range(i, i + 16)))
     lines.append('PATTERNS:                               ; 8 bass patterns x 16 steps x (note, flags: 1 accent, 2 slide)')
     for p in PATTERNS:
         data = [x for step in parse_pattern(p) for x in step]
@@ -620,22 +654,28 @@ def voice_inc() -> str:
     import tb606 as K6
     import tb808 as K8
     for kit, voice in HIT_NAMES:
-        items = hits(voice) if kit == '606' else K8.hit(voice) if kit == '808' else gen_max606.hit(voice, kit == 'maxacc')
+        items = hits(voice) if kit == '606' else hits808(voice) if kit == 'small808' else K8.hit(voice) if kit == '808' else gen_max606.hit(voice, kit == 'maxacc')
         for n in range(NPROG):                                  # (wr_list writes them unchecked)
-            assert KIT_OF[n] != {'606': 1, '808': 2}.get(kit, 3) or {k for k, _ in items} <= program_reads(n), (kit, voice, n)
+            assert KIT_OF[n] != {'606': 1, 'small808': 1, '808': 2}.get(kit, 3) or {k for k, _ in items} <= program_reads(n), (kit, voice, n)
         lines += _records(f'HIT{kit}_{voice.upper()}', items)
     lines.append('HITTAB:                                 ; per voice: writes hi lo, count')
     for kit, voice in HIT_NAMES:
         label = f'HIT{kit}_{voice.upper()}'
         lines.append(f'        .db     >{label},<{label},{label}_N')
+    lines.append(f'ACC_STEP = {MAX_ACC_STEP}                            ; max 606: accented hit = normal hit + this')
     lines.append('DRUMMAP:                                ; note, 606, 808, max 606 voice (0xFF = none); 0xFF ends')
     for n, a6, a8, am in drum_map():
         lines.append(f'        .db     {n},{a6},{a8},{am}')
     lines.append('        .db     0xFF')
     num = {nv: i for i, nv in enumerate(HIT_NAMES)}
-    lines.append('STEPVOICES:                             ; a pattern step\'s bits 0-3 in the 606, the 808, max 606')
-    lines.append('        .db     ' + ','.join(str(num[(k, v)]) for k in ('606', '808', 'max')
-                                             for v in ('kick', 'snare', 'closed', 'open')))
+    lines.append('STEPVOICES:                             ; a pattern step\'s bits 0-3 in the 606, the 808, max 606; its bit 4 there')
+    lines.append('        .db     ' + ','.join([str(num[(k, v)]) for k in ('606', '808', 'max')
+                                              for v in ('kick', 'snare', 'closed', 'open')] + [str(num[('max', 'clap')])]))
+    check_kit8()
+    lines.append(f'HITS808 = {num[("small808", "closed")]}')
+    lines.append(f'KIT8_KK = {KIT8_KK}')
+    lines.append(f'SLOT_KK = 0x{SLOT_KK:02X}')
+    lines.append(f'SLOT_HHP = 0x{SLOT_HHP:02X}')
     tables_ = []
 
     def table(law, mid):
@@ -684,14 +724,14 @@ def voice_inc() -> str:
     lines.append('O2TAB:                                  ; 2^(k/12) / 4 (Q31), k = 0..11: the second oscillator\'s ratio')
     for k in range(12):
         lines.append('        .db     ' + ','.join(f'0x{x:02X}' for x in round(2 ** (k / 12) / 4 * 2 ** 31).to_bytes(4, 'big')))
-    lines.append('DRUMS:                                  ; 8 drum patterns x 16 steps, bit 0 kick 1 snare 2 closed 3 open')
+    lines.append('DRUMS:                                  ; 8 drum patterns x 16 steps, bit 0 kick 1 snare 2 closed 3 open 4 clap')
     for p in DRUMS:
         lines.append('        .db     ' + ','.join(str(x) for x in p))
     lines.append('VMAP:                                   ; per slot 0x20 + i: voice coefficient (0 = none), curve')
-    for i in range(32):
+    for i in range(len(UI_DEFAULTS)):
         t, c = VMAP.get(i, (0, 0))
         lines.append(f'        .db     0x{t:02X},0x{curve_code(c):02X}')
-    lines.append('UI_DEFAULTS:                            ; the panel values at power-up, slots 0x20-0x2F')
+    lines.append('UI_DEFAULTS:                            ; the panel values at power-up, slots 0x20-0x30')
     lines.append('        .db     ' + ','.join(str(v) for v in UI_DEFAULTS))
     lines.append(f'SND_N = {len(SOUND)}')
     lines.append('SNDTAB:                                 ; a saved setup: IRAM address, largest value (build_fw303.SOUND)')

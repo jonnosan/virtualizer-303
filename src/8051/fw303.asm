@@ -9,7 +9,8 @@
 ; bytes F8-FF are taken in the interrupt, so they may sit anywhere); notes, CCs and program changes -> DSP programs and
 ; coefficients; a 16-step bass and drum sequencer on the internal tempo or MIDI clock; two LFOs; eight setups saved in
 ; the EEPROM; the front panel (display multiplex, key scan, wheel, pages, lights); a SysEx monitor for developers.
-; 256 ms after power-up the DSP program of setup 0 (or program 0 with the default sound) is loaded.
+; 256 ms after power-up the DSP program of setup 0 (or program 0 with the default sound) is loaded. Program 5 is one that the
+; user has stored in the EEPROM.
 ;
 ; Panel drivers:
 ;   Display   8 banks 0x44-0x4B, one per 1 ms tick (each lit 1 ms in 8): 0x44 the half digit (blank, 1, -, -1),
@@ -20,8 +21,7 @@
 ;             used slot on show, ENGINE L / EQ LO / EQ HI the Pr / cutoff / resonance page on show), and the sequencer's
 ;             step on the ladders: one LED, steps 1-8 up the left one, 9-16 up the right one; dark when stopped.
 ;   Power-on  " 3." from reset until T256 = 3 (768 ms), then " 03" until T256 = 6 (1536 ms): "3.03" in two frames,
-;             since the half digit cannot show a 3. Then the idle display (disp_poll, whenever the UI is idle): the
-;             number of the held note (0-127) while the gate is on, " --" with none. Redrawn only on a change.
+;             since the half digit cannot show a 3. Then " --" until the first key or wheel step (show_poll).
 ;   Keys      KEYCODE = the code the last scan read (every 8 ms; 0 = none; two keys of a row = the OR of their codes,
 ;             build_fw303.KEYCODES). KEYNEW = a new press: set once, when a key has been down for the whole 6-scan
 ;             settle window (48-56 ms after first contact; a press of 48 ms or less never counts), to the code then
@@ -39,27 +39,32 @@
 ;             page up (both wrap round), EQ LO / EQ HI / ENGINE L = the cutoff / resonance / program page, ENGINE R = the
 ;             waveform toggled (with a setup slot on show: load it), STORE = the setups page (with a slot on show: save to
 ;             it), IN/OUT = start / stop, VARIATION / EFFECT = a random drum / bass pattern. A combination of keys only
-;             wakes the display. A key whose page the loaded program does not use shows "no" and does nothing. A program
+;             shows the page. A key whose page the loaded program does not use shows "no" and does nothing. A program
 ;             change under a page that the new program does not use goes to the Pr page (panel_poll).
-;   Messages  a word (or a random pattern's number) for 1 s, then what was there before: the page's label and value, or the
-;             idle display. "Go" / "St" (IN/OUT), the number with the left digit's point lit (EFFECT, VARIATION), "SA" saved
-;             and read back, "Ld" loaded, "no". A save or load asked for at the panel always shows its result.
-;   Wake      with the display idle (or a message on it that came while idle), the first wheel movement (all steps within
-;             0.3 s) only shows the page. Pr, woken so or after a program change took the page away: until a rest of 0.5 s.
-;   Setups    STORE saves and ENGINE R loads only while a slot number is on show (on_rc); any other STORE shows slot 0.
-;   Display   a key press: the current page's label (half digit blank, two letters) for 0.8 s, then its value; the
-;             toggle key selects its page and shows the new value at once. A wheel step: the value, until 2 s after
-;             the last step (8 s on the setups page). Then the idle display. Values are plain numbers (the half digit's 1
-;             for 100-127). A CC that changes the shown value redraws it.
+;   Display   the last page's value, for good. A key press: the page's label (half digit blank, two letters) for 0.8 s, then its
+;             value; the toggle key selects its page and shows the new value at once, as does a wheel step. Values are plain
+;             numbers (the half digit's 1 for 100-127). The digits are drawn anew every 8 ms (show_poll), so a value that
+;             a CC, a clock or a poke changes is right at once.
+;   Messages  a word (or a random pattern's number) for 1 s, then the page's value. "Go" / "St" (IN/OUT), the number with the
+;             left digit's point lit (EFFECT, VARIATION), "SA" saved and read back, "Ld" loaded, "no". A save or load asked for at
+;             the panel always shows its result.
+;   Steps     while the sequencer runs and neither a key nor the wheel has moved for 10 s (SAVC, UIT) the digits show the step
+;             (SAVER, sav_draw): one outer segment, twice round the two digits a bar; the middle bars the notes on OUT L and
+;             OUT R. A key does its work and brings the page back. No slot number is on show then (on_rc).
+;   First     from " --", the steps or a message that came from there, the first wheel movement (all steps within 0.3 s) only
+;   step      shows the page. Pr, shown so or by itself (a program change took the page away, the steps or such a message ended):
+;             until a rest of 0.5 s.
+;   Setups    STORE saves and ENGINE R loads only while a slot number is on show (on_rc), however long it has been; any
+;             other STORE shows slot 0.
 ;   Wheel     a step moves the current page's value by 1, by 4 (ACC_K) when the step before was less than
 ;             ~120 ms ago (ACCT, 15 scans: 112-120 ms), clamped to 0..max. Steps that arrive within one main-loop pass
 ;             (wheel_get sums them) count as one move of their sum.
 ;   Values    VALS[17]: the value of panel slot 0x20 + i (the 17th, DLVL, is CC 86's delay level), set by a wheel step or
 ;             the toggle and by CC 70 + i, so display and MIDI agree.
-;   Settings  a Ch / dC page starts from the setting in force (CHAN / DCH, the copies of the EEPROM bytes). A step changes
-;             only EEVAL; 1 s after the last step (EET), or at once when the page changes, the byte is written to the
+;   Settings  a Ch / dC page shows the setting in force (CHAN / DCH, the copies of the EEPROM bytes). A step changes
+;             only EEVAL, which is shown until it is written; 1 s after the last step (EET), or at once when the page changes, the byte is written to the
 ;             EEPROM (unless it holds that value already) and ld_settings re-reads the settings.
-;   Timing    UIT (label / value), ACCT (acceleration) and EET (settings write) count key scans (8 ms) down to 0 in the
+;   Timing    UIT (label, message, rest), ACCT (acceleration) and EET (settings write) count key scans (8 ms) down to 0 in the
 ;             tick's ISR; a timer set between two scans runs out after N - 1 to N of them.
 ;
 ; SysEx monitor (host side for the tests: tests/mon.py):
@@ -67,17 +72,21 @@
 ;                                                  Answered whatever the MIDI channel setting (even off).
 ;   reply    F0 00 20 32 ch 07 08 op|40 ... F7    ch = channel - 1, low nibble. 7F op = refused (unknown op, too few
 ;                                                  arguments, or arguments out of range)
-;   00 ping                          -> 40 03 03 03 00          version 3.3, build 3, flags 0
+;   00 ping                          -> 40 03 03 03 07          version 3.3, build 3, flags: bit 0 program 5 and ops 09-0B, with writes
+;                                                               that never get stuck; bit 1 the max 606's clap; bit 2 the kit choice
+;                                                               (0 in earlier builds named b3)
 ;   01 peek sp a0 a1 a2 n (n <= 64)  -> 41 sp a0 a1 a2 n <2n nibbles, high first>
 ;   02 poke sp a0 a1 a2 hi d0..d3    -> 42 sp a0 a1 a2 sum7     (1-4 bytes; bit n of hi = bit 7 of dn; the sum of the
 ;                                                               bytes read back, & 0x7F)
 ;   03 call a0 a1 a2 hi A B          -> 43 hi A B               (A, B after the call)
 ;   05 eeload a0 a1 a2 nlo nhi       -> 45 a0' a1' a2'          stream n = nlo | nhi << 7 3-byte words from
 ;                                                               EEPROM[a] to the DSP as a program load (command 0x66,
-;                                                               3n bytes, command 0x6F); a' = the address after them
+;                                                               3n bytes, command 0x6F); a' = the address after them.
+;                                                               Then as after 0B
 ;   06 note k n g                    -> 46 k n g                coefficient k <- phase increment of note n,
 ;                                                               k + 1 <- 0x7FFFFFFF (g != 0) or 0; refused in
-;                                                               the programs without a 303 voice, 2 and 4
+;                                                               the programs without a 303 voice, 2 and 4, and
+;                                                               for a k other than 0x10
 ;   08 romload                       -> 48                      reload the current DSP program with the whole power-on
 ;                                                               sound (LFOs, delay sync, tempo and patterns too)
 ;   A DSP program straight from SysEx, 258 words (ST0, ST1, 256 instructions; fill up with 0):
@@ -88,10 +97,12 @@
 ;   A data frame that is not the next one, or not of this length, is refused and changes nothing: send the right one. From 09
 ;   to 0B nothing else reaches the DSP (notes, CCs, LFOs, steps are lost there), and ops 01-07 are refused. 2 s without a good
 ;   frame (LD_T), a program change, op 08 or a setup load: the unit's own program again. After 0B: PROG = 0 and LDIX = 0xFF.
-;   Notes and CCs write the slots program 0 has them in, whether this program reads them or not; its start values are the
-;   host's to write (02 poke, space 3). Cn, also C0, or a wheel step on page Pr, loads a normal program again.
+;   Notes and CCs write the slots program 0 has them in, those that this program reads (RMAP); its start values are the host's to
+;   write (02 poke, space 3; refused, as is 01 there, in a program without the ending that answers host reads). Cn, also C0, or a
+;   wheel step on page Pr, loads one of the unit's own again.
 ;   Addresses: a0 | a1 << 7 | a2 << 14. Spaces: 0 IRAM 00-FF, 1 code (read only), 2 EEPROM 000-3FF, 3 DSP coefficients
-;   (byte address = 4 x slot + byte, MSB first; a poke writes one whole word). An EEPROM poke re-reads the MIDI settings.
+;   (byte address = 4 x slot + byte, MSB first; a poke writes one whole word). An EEPROM poke re-reads the MIDI settings,
+;   and checks program 5 when it went to 0x100-0x3E7 (up to 0.15 s for the last one of a store).
 ;   A poke or call with wrong arguments can stop the firmware until the next power-on.
 ;
 ; MIDI:
@@ -99,10 +110,10 @@
 ;   Bn 70..85 v      VALS, slot 0x20 + (cc - 70) <- v << 24 (the raw copy) and the voice coefficient VMAP names for it
 ;   Bn 86 v          the delay level; 87 the live input's level, 88 FX mode
 ;   Bn 89 90 92 94 95 v   the second oscillator (o2_cc): wave, semitones, level on OUT R, detune, level into the filter
-;   Bn 102-105       bass pattern, drum pattern, run / stop, tempo; 106-113 the LFOs; 114-118 delay sync, random bass,
-;                    random drums, save, load; 123 all notes off
+;   Bn 102-105       bass pattern, drum pattern, run / stop, tempo; 106-113 the LFOs; 114-119 delay sync, random bass,
+;                    random drums, save, load, the kit of programs 1 and 3 (0-63 606, 64-127 808); 123 all notes off
 ;   Cn p             (PCMODE bit 0) program p = 0-4: 303 + second oscillator, 303-lite saw + 606, 808, 303-lite square +
-;                    606, max 606
+;                    606, max 606; 5 = the program in the EEPROM, when there is a good one. It takes notes, CCs and pages as 0 does
 ;   the drum channel (programs 1-4): notes (DRUMMAP), CC 20-59 (DRUMCC, HITCC), CC 70-80 the pans
 ;   anything else    dropped (other CCs, pressure, bend, system common)
 ;
@@ -115,13 +126,13 @@
 ;   0x3F9 drum channel 1-16: notes and CCs on it go to the drums in programs 1-4, whatever 0x3E8 is (they win when the
 ;                  two are the same); anything else (never written) = 10
 ;   0x000-0x17F: the 8 saved setups, 48 bytes each: SLOT_MARK, SNDTAB's values, a checksum (slot_scan). Setup 0 is the
-;                  power-on sound (boot_sound). (A developer's autoload program, 0x3F8 = 0xA3, lies over them.)
-;   0x3F8 = 0xA3:  load the program at EEPROM 0 (258 words) 256 ms after power-up (T256 >= 1); 0x00: load nothing;
+;                  power-on sound (boot_sound). (A developer's autoload program, 0x3F8 = 0xA3, lies over them and program 5.)
+;   0x180-0x3E7: program 5 (EE_P5): "P5", version, counts, a name, instructions, coefficients, two sums. p5_check looks at it at reset
+;                  and after a poke; p5_load streams it into the DSP. MANUAL.md has the format for a host.
+;   0x3F8 = 0xA3:  load the program at EEPROM 0 (258 words) 256 ms after power-up (T256 >= 1), with program 0's constants and the
+;                  panel's defaults in the coefficients before it starts; 0x00: load nothing (and write nothing to the DSP);
 ;                  anything else: a program from the EPROM with setup 0, or with the default sound without one or
 ;                  with a key held at power-on
-;   A program loaded with eeload must read c(4D)-c(4F) and c(51) as tb303.asm does before a second-oscillator CC or page is
-;   used; one autoloaded at boot (0xA3) must read every slot tb303.asm reads (rom_consts writes them all).
-;
 ; ---- Memory map ----------------------------------------------------------------------------------------------------
 ; Code: 0x0000 vectors, 0x0030 ID string, then the code and tables; the rest of the 32 KB is 0xFF. No XDATA RAM on the
 ; board: every MOVX is I/O, P2 = 0x80 always:
@@ -146,16 +157,16 @@
 ;   | 20        | bits 00-07          | TXBUSY GATEF INSX SXBAD HAVE1 ALDONE LDOPEN SNDOK                         |
 ;   | 21        | KEYCODE             | key code read by the last scan, 0 = none                                  |
 ;   | 22        | KEYNEW              | a new press: its code, set once per press, cleared by key_get             |
-;   | 23        | SHOWN               | what disp_poll last drew (0 " 3.", 1 " 03", 2 " --", 0x80 + n note n;     |
-;   |           |                     | 3 and up: the UI's, so disp_poll redraws when it gets the display back)   |
+;   | 23        | UFLAGS              | bits 18-1F: SAVER P5OK POINT HITL HITR RM_DONE RM_FF RM_HOST               |
 ;   | 24-33     | VALS                | the panel's values of slots 0x20-0x2F (CC 70-85)                          |
 ;   | 34        | DLVL                | VALS + 16: the delay level (CC 86)                                        |
-;   | 35        | RXOVF               | bytes dropped because the receive ring was full (stops at 0xFF)           |
+;   | 35        | RXOVF               | bytes dropped because the receive ring was full (stops at 0xFF); RX_GAP   |
+;   |           |                     | in the ring marks the place                                               |
 ;   | 36-38     | RS D1 D2            | running status (0 = none), the two data bytes                             |
 ;   | 39-3C     | CHAN DCH PCMODE CCMODE | EEPROM 0x3E8, 0x3F9 (the drum channel), 0x3EA, 0x3EB                   |
 ;   | 3D        | CURNOTE             | the note last switched on                                                 |
 ;   | 3E        | SXLEN               | bytes in SXBUF                                                            |
-;   | 3F        | UIMODE              | 0 idle (disp_poll draws), 1 2 message, 3 label, 4 value, 5 6 wake         |
+;   | 3F        | UIMODE              | 0 " --", 1 2 message, 3 label, 4 value, 5 6 label, wheel held (UI_*)      |
 ;   | 40-43     | W0-W3               | one DSP word, MSB first (coefficient write / host read)                   |
 ;   | 44-4B     | DISP                | the display banks (0x44 + n shown on strobe bit n), 0xFF = blank          |
 ;   | 4C        | PAGE                | the current UI page                                                       |
@@ -170,17 +181,19 @@
 ;   | 57        | EEPEND              | 0x80 + offset from 0x3E8: EEVAL waits to be written there; 0 = none       |
 ;   | 58-5A     | ADRL ADRH CNT       | monitor scratch (the rest of it lies in SXBUF)                            |
 ;   | 5B-61     | SNLVL SNPAN PANT    | max 606's snare level and pan, the pans of the 808's tuned voice (5)      |
+;   |           | / RMAP              | / with a program that is not built in: the slots it reads (rm_bit)        |
 ;   | 62-64     | PN_K PN_N PN_G      | put_note's arguments                                                      |
 ;   | 65-66     | KEYSEQ WHEELTOT     | key presses and wheel steps since power-up, for the monitor               |
-;   | 67        | SHOWV               | the value the UI last drew                                                |
+;   | 67        | SAVC                | 2 s periods without a key or the wheel, to 0: then the steps' display      |
 ;   | 68-78     | SXBUF               | the SysEx frame after F0, up to 17 bytes (longer frames are dropped)      |
-;   | 79        | PROG                | the loaded program 0-4                                                    |
+;   | 79        | PROG                | the loaded program 0-5                                                    |
 ;   | 7A-7E     | O2WAVE .. O2MIX     | the second oscillator: wave, semitones, cents, level R, level into filter |
 ;   | 7F        | INLEV               | the live input's level (CC 87)                                            |
 ;   | 80-BF     | RX ring             | 64 bytes, filled by the UART ISR                                          |
 ;   | C0-C3     | TX ring             | 4 bytes, drained by the UART ISR                                          |
 ;   | C4-C7     | BSEED DSEED DSYNC TRANS | random pattern numbers, delay sync, the transposing key               |
-;   | C8-CB     | KNOBS               | the drum knobs that act on the next hit (CC 30, 52, 53, 54)               |
+;   | C8-CB     | KNOBS               | the drum knobs that act on the next hit (CC 30, 52, 53, 54). C8 also      |
+;   |           | / RM_CA             | / the pointer CA while a program that is not built in is loaded           |
 ;   | CC-CF     | LFOT LFOC CLKT DSTEP | LFO tick, clocks at it, MIDI clock timing, delay sync's STEPMS           |
 ;   | D0        | KEYLAST             | the code of the last key press, for the monitor                           |
 ;   | D1-DE     | LFO1 LFO2           | 7 bytes each                                                              |
@@ -199,9 +212,11 @@
 ;              runs. The host read: 0xEA, slot 0xFF, slot << 24 (no 0xEF), 0xFE, wait for status bit 0 = 0, 4 bytes, 0xEF;
 ;              the DSP side of it is the tail every program ends with (lacc c(ff) / lcaa / lpc c* / idle). Command 0x7F
 ;              comes first at reset; what it does in the chip is not known. The status waits give up after ~1.5 ms.
-;   Slots      A coefficient write lands when the running program READS that slot; written to a slot nothing reads it is
-;              held, and the next write is stored with its data (measured). So the 8051 writes only slots the loaded program reads
-;              (vwr, READS), and boot57.asm reads the note and panel slots.
+;   Slots      A coefficient write lands when the running program READS that slot. Written to a slot nothing reads it stays stuck in the
+;              port, and the next write, to whatever slot, is stored with its data, whole or in part; a host read of the first slot
+;              frees it (measured, 60 of 60). So the 8051 writes only slots that the program in the DSP reads: vwr with READS for the
+;              built-in ones, with RMAP for others; hits and start values are checked by the build; boot57.asm gets none. Only op 02
+;              may write another slot, and it reads it back at once.
 ;   EEPROM     24C08 on P3.4 SDA / P3.5 SCL, device 0xA0 | A9 A8 << 1; acks are not checked. A byte write is followed by a
 ;              wait of 5-6 ms. Reads are sequential (one address, many bytes).
 ;   Display    0x30 is the strobe, one bit per bank, 0x31 the segment latch: strobe 0, segments, strobe 1 << n, one
@@ -240,7 +255,16 @@ LDOPEN  = 0x06                          ; a program load by SysEx is open (ops 0
 SNDOK   = 0x07                          ; the sound's RAM (VALS, O2WAVE ...) holds the defaults or a setup
 KEYCODE = 0x21                          ; the key code read by the last scan, 0 = none
 KEYNEW  = 0x22                          ; a new press, set once per press, cleared by key_get
-SHOWN   = 0x23                          ; what disp_poll last drew
+UFLAGS  = 0x23                          ; five more bits:
+SAVER   = 0x18                          ; the digits show the steps (show_poll): no page or message is on show
+P5OK    = 0x19                          ; the EEPROM holds a good program 5
+POINT   = 0x1A                          ; disp_number lights the left digit's point
+HITL    = 0x1B                          ; a drum of the step just played counts for OUT L / OUT R, until half a step
+HITR    = 0x1C
+UF_HITS = 0x18                          ; the last two as a mask
+RM_DONE = 0x1D                          ; rm_word: past the instructions that run in every sample
+RM_FF   = 0x1E                          ; ... it has seen lacc c(ff)
+RM_HOST = 0x1F                          ; the program in the DSP answers host reads (dsp_rd)
 T256    = 0x18                          ; bank 3 R0 (bank 3 is never selected)
 RXHEAD  = 0x19
 RXTAIL  = 0x1A
@@ -271,11 +295,14 @@ EE_DCH  = 0x3F9                         ; 0x3EC-0x3F1 are left alone
 SNLVL   = 0x5B                          ; max 606: the snare level, CC 24
 SNPAN   = 0x5C                          ; max 606: the snare's pan
 PANT    = 0x5D                          ; the pans of the 808's tuned voice: lt mt ht claves rim
+; a program that is not built in uses the same 7 bytes (it has no such pans): which of the slots that the 8051 writes it reads, a bit a
+; slot: 0x10-0x3F, 0x48-0x4F; 0x51 has the bit of 0x30, a slot that is never written (rm_bit)
+RMAP    = 0x5B
 PCMODE  = 0x3B
 CCMODE  = 0x3C
 CURNOTE = 0x3D
 SXLEN   = 0x3E
-UIMODE  = 0x3F                          ; what the UI shows: UI_IDLE (disp_poll draws), UI_LBL, UI_VAL
+UIMODE  = 0x3F                          ; what the UI shows: UI_IDLE, UI_MSG, UI_LBL ...
 W0      = 0x40
 W1      = 0x41
 W2      = 0x42
@@ -299,21 +326,28 @@ PN_G    = 0x64
 KEYSEQ  = 0x65                          ; key presses since power-up (wraps): +1 each time KEYNEW is set (for the SysEx monitor)
 WHEELTOT = 0x66                         ; wheel steps since power-up, signed (wraps): the running total of WHEEL
 KEYLAST = 0xD0                          ; the code of the last key press (KEYNEW is cleared by the UI); INDIRECT access only
-SHOWV   = 0x67                          ; the value the UI last drew (UI_VAL)
+SAVC    = 0x67                          ; the steps' display comes after this many more times VAL_T without a key or the wheel
 SXBUF   = 0x68
 SXMAX   = 17                            ; the longest frame answered is 17 bytes (poke with one byte too many)
-PROG    = 0x79                          ; the loaded program, the MIDI program number 0-4
+PROG    = 0x79                          ; the loaded program, the MIDI program number 0-5
 O2WAVE  = 0x7A                          ; the second oscillator (program 0): 0 saw, 1 square
 O2SEMI  = 0x7B                          ; 0-48 = -24..+24 semitones
 O2FINE  = 0x7C                          ; 0-100 = -50..+50 cents
 O2LVL   = 0x7D                          ; level on OUT R 0-127
 O2MIX   = 0x7E                          ; level into the filter 0-127
-NPROG   = 5
+P_USER  = 5                             ; the last one: the program in the EEPROM
+O2LVL_DEF = 26                          ; the second oscillator: about as loud on OUT R as the 303 on OUT L with its defaults
+VFLAGS  = 7                             ; ping: 1 program 5 and the upload, both with safe writes; 2 the max 606's clap; 4 the kit choice
 P_808   = 2                             ; the drum-only programs: no 303 voice
 P_MAX   = 4
 KIT_MAX = 3                             ; get_kit: 0 none, 1 606, 2 808, 3 max 606
+; program 5 in the EEPROM (tests/user_program.py makes it): "P5", P5_VER, the numbers of instructions and coefficients, 9 bytes that
+; are not looked at (0 and a name), 3 bytes an instruction, slot and 4 bytes a coefficient, two sums
+EE_P5   = 0x180
+P5_MAX  = 600                           ; bytes of instructions and coefficients: 0x18E-0x3E5, the sums right after them
+P5_VER  = 1
 MAX_ACC = 112                           ; max 606: a velocity of this or more plays the accented hit
-ACC_STEP = 7                            ; ... whose HITTAB number is the normal one + this
+                                        ; ... whose HITTAB number is the normal one + ACC_STEP (voice303.inc)
 CC_O2WAVE = 89
 CC_O2SEMI = 90
 CC_O2LVL = 92
@@ -325,6 +359,7 @@ K_O2LEV = 0x4F
 K_O2MIX = 0x51
 INLEV   = 0x7F                          ; the live input's level 0-127 (CC 87)
 RXRING  = 0x80                          ; 64 bytes
+RX_GAP  = 0xF4                          ; in the ring: bytes were lost here (undefined in MIDI: the parser takes it as system common)
 TXRING  = 0xC0                          ; 4 bytes
 BSEED   = 0xC4                          ; random bass pattern number, 0 = the built-in one (0xC4-0xC7, 0xCE, 0xCF: INDIRECT)
 DSEED   = 0xC5                          ; the same for the drums
@@ -344,10 +379,12 @@ STEP_DEF = 120                          ; 125 BPM
 BEAT_T  = 8                             ; the beat light: 8 visits x 8 ms
 CC_INLEV = 87
 CC_FX   = 88
-CC_DSYNC = 114                          ; 114 delay sync, 115 random bass, 116 random drums, 117 save, 118 recall
-STACK   = 0xDE                          ; the stack: 0xDF-0xFF, 33 bytes (the deepest path, an LFO moving a drum decay with
-                                        ; both interrupts on top, needs 29: up to 0xFB)
+CC_DSYNC = 114                          ; 114 delay sync, 115 random bass, 116 random drums, 117 save, 118 recall, 119 kit
+STACK   = 0xDE                          ; the stack: 0xDF-0xFF, 33 bytes (the deepest paths, a page change that writes a
+                                        ; setting and a step's drum after a setup load, need 20, and both interrupts on top
+                                        ; 10: up to 0xFC)
 KNOBS   = 0xC8                          ; CC 30, 52, 53, 54 of the drum channel (0-127, 64 = fitted); 0xC8-0xDE: INDIRECT only
+RM_CA   = 0xC8                          ; while such a program comes in: its coefficient pointer CA, 0 = not known
 LFO_BUSY = 24                           ; lfo_poll waits while this many MIDI bytes do
 LFOT    = 0xCC                          ; MSCNT & 0xF8 of the last LFO tick
 LFOC    = 0xCD                          ; CLKN at the last tick
@@ -365,12 +402,14 @@ SEQSP   = 0x0A                          ; high nibble: bass pattern 0-7; low: th
 SEQF    = 0x0B                          ; SF_* flags
 CLKN    = 0x0C                          ; MIDI clocks into the current 16th, 0-5 (UART ISR)
 CLKAGE  = 0x0D                          ; ms since the last MIDI clock, stops at 0xFF
-EV      = 0x0E                          ; EV_* events for seq_poll
+EV      = 0x0E                          ; EV_* events for seq_poll; high nibble: 16ths of the MIDI clock that came before the last was taken
 MSCD    = 0x0F                          ; internal clock: ms left in the current step
 STEPMS  = 0x12                          ; internal clock: ms per 16th (15000 / BPM)
 LASTMS  = 0x17                          ; MSCNT at the last seq_poll
 SF_RUN  = 0x01
                                         ; (SEQF bits 4-6: the drum pattern; the program is PROG)
+SF_KITD = 0x08                          ; the small kit's settings in the DSP are the 808's (kit_sync)
+SF_KIT  = 0x80                          ; the kit wanted in programs 1 and 3: 0 606, 1 808
 CC_DRUM = 103                           ; drum pattern, 0-7
 SF_SLIDE = 0x02                         ; the step that sounds slides into the next one (no gate off)
 SF_OWN  = 0x04                          ; the open gate is the sequencer's (a MIDI note's is left alone)
@@ -404,7 +443,7 @@ ACC_VEL = 100                           ; a note-on velocity of this or more is 
 K_ENVF  = 0x1C                          ; filter envelope state
 K_CC    = 0x20                          ; CC 70.. -> 0x20..
 CC_LO   = 70
-CC_N    = 32                            ; CC 70-85 = the panel's 16 (raw copy at 0x20 + n, VALS), CC 86-101 = 16 more (voice parameters only)
+                                        ; (N_VALS of them: CC 70-85 = the panel's 16, raw copy at 0x20 + n; CC 86)
 AL_T256 = 1                               ; the program loads 256 ms after power-up
 AL_MARK = 0xA3
 KEY_WIN = 6                             ; key settle window, in scans of 8 ticks
@@ -418,7 +457,8 @@ EE_WAIT = 6                             ; ticks after an EEPROM byte write
 BOOTLEN = 258                           ; words in a TMS57002 program load (ST0, ST1, 256 instructions)
 ; the panel UI; times in key scans of 8 ms (a timer set between two scans runs out after N - 1 to N scans)
 LBL_T   = 100                           ; a page label shown 0.8 s, then its value
-VAL_T   = 250                           ; a value shown until 2 s after the last step, then the idle display
+VAL_T   = 250                           ; 2 s, SAV_N + 1 times: how long keys and wheel rest before the steps' display
+SAV_N   = 4
 EE_T    = 125                           ; a settings page written to the EEPROM 1 s after the last step
 ACC_T   = 15                            ; a wheel step within 120 ms of the one before ...
 ACC_K   = 4                             ; ... moves this many steps
@@ -438,19 +478,16 @@ ACT_RUN = 5
 ACT_RBASS = 6
 ACT_RDRUM = 7
 ACT_STORE = 8
-UI_IDLE = 0                             ; UIMODE. The order matters: 0-1 count as idle (the wheel only wakes), 3 up: a page is on show
-UI_MSGI = 1                             ; a message that came while idle: idle again after it
-UI_MSG  = 2                             ; a message over a page, then the page's label
-UI_LBL  = 3
+UI_IDLE = 0                             ; UIMODE. " --": no key and no wheel step since power-on
+UI_MSGI = 1                             ; a message, and no page was on show before it: the wheel only shows the page
+UI_MSG  = 2                             ; a message; the page's value after it
+UI_LBL  = 3                             ; 3 up: a page is on show
 UI_VAL  = 4
-UI_WAKE = 5                             ; the label, after a wheel movement that woke the display
-UI_HOLD = 6                             ; the Pr label, woken by the wheel or come by itself: the wheel must rest first
+UI_WAKE = 5                             ; the label, after a wheel movement from UI_IDLE or the steps' display
+UI_HOLD = 6                             ; the Pr label, come so or by itself: the wheel must rest first
 MSG_T   = 125                           ; a message is shown for 1 s
-WAKE_N  = 37                            ; the wheel is ignored for this long (0.3 s) after it woke the display
+WAKE_N  = 37                            ; the wheel is ignored for this long (0.3 s) after it brought the page back
 HOLD_N  = 62                            ; UI_HOLD: ... until it has rested this long (0.5 s)
-SH_UI   = 3                             ; SHOWN while the UI has the display: disp_poll redraws when it gets it back
-RC_N    = 3                             ; the setups page's value stays this many times VAL_T longer (8 s in all): SHOWN = SH_UI
-                                        ; + the times left
 J_PANEL = 0x08                          ; JOB / JREQ bit 3: asked for at the panel: its result is shown whatever is on show
 
 ; =====================================================================================================================
@@ -496,6 +533,7 @@ reset:  mov     ie,#0
         lcall   disp_clear              ; banks blank, then the first power-on frame: "3."
         mov     dptr,#TXT_V1
         lcall   disp_ctext
+        mov     SAVC,#SAV_N + 1
         lcall   tick_init
         lcall   wheel_init
         lcall   uart_init
@@ -504,6 +542,7 @@ reset:  mov     ie,#0
         lcall   seq_init
         lcall   o2_defaults
         lcall   boot_sound
+        lcall   p5_check                ; (up to 0.15 s, when there is one)
 main:   lcall   midi_poll
         lcall   midi_poll               ; up to three bytes a round
         lcall   midi_poll
@@ -512,7 +551,6 @@ main:   lcall   midi_poll
         lcall   lfo_poll
         lcall   auto_poll
         lcall   load_poll
-        lcall   disp_poll
         lcall   panel_poll
         lcall   slot_poll
         sjmp    main
@@ -706,7 +744,13 @@ uart_isr:
         anl     a,#0x3F
         orl     a,#RXRING
         cjne    a,RXTAIL,3$
-        mov     a,RXOVF                 ; full: drop, count
+        mov     a,r0                    ; full: dropped. RX_GAP over the last byte that waits: the parser gets there after all the
+        dec     a                       ; good ones, and drops what follows until the next status byte (else a lost odd byte
+        anl     a,#0x3F                 ; would swap number and value in running status)
+        orl     a,#RXRING
+        mov     r0,a
+        mov     @r0,#RX_GAP
+        mov     a,RXOVF                 ; and counted
         inc     a
         jz      5$
         mov     RXOVF,a
@@ -735,55 +779,129 @@ uart_isr:
 ; main-loop services
 
 ; ---- the panel UI (fixed in the EPROM: the tables PAGES and BUTTONS come from build_fw303.py). Main loop.
-; Called once per main-loop pass: a new key press, then the wheel steps, then the settings write when due, then the
-; display timers. A pass with nothing to do costs about 25 cycles (about 80 while a value is shown: it is compared
-; with SHOWV, so a CC's change is redrawn).
+; Called once per main-loop pass: a new key press, then the wheel steps, then the settings write when due. What the digits
+; show follows every 8 ms (show_poll).
 panel_poll:
         mov     a,PAGE
         lcall   page_vis
         jnz     0$
         mov     a,#PAGE_PR              ; the program changed and has no such page
         lcall   ui_page
+        jb      SAVER,0$                ; (show_poll sees to it when the steps end)
         mov     a,UIMODE
-        anl     a,#0xFE
-        jz      0$                      ; idle, or a message that goes back to idle
-        lcall   ui_showl
-        mov     UIMODE,#UI_HOLD         ; a wheel movement under way must not turn into program changes
+        jz      0$
+        lcall   ui_hold                 ; a wheel movement under way must not turn into program changes
 0$:     lcall   key_get
         jz      1$
-        lcall   ui_key
+        jnb     SAVER,10$
+        clr     SAVER
+        mov     UIMODE,#UI_IDLE         ; (no page and no slot number is on show)
+10$:    lcall   ui_key
 1$:     lcall   wheel_get
         jz      2$
         lcall   ui_wheel
 2$:     mov     a,EEPEND                ; a settings byte waits: written 1 s after the last step
-        jz      3$
+        jz      9$
         mov     a,EET
-        jnz     3$
-        lcall   ee_flush
-3$:     mov     a,UIMODE
-        jz      9$                      ; idle: disp_poll has the display
-        mov     a,UIT
-        jnz     5$
-        mov     a,UIMODE
-        cjne    a,#UI_VAL,4$
-        mov     a,SHOWN
-        cjne    a,#SH_UI,32$
-31$:    mov     UIMODE,#UI_IDLE         ; the value's 2 s are up: disp_poll redraws (SHOWN = SH_UI)
-        ret
-32$:    dec     SHOWN                   ; the setups page: another 2 s
-        mov     UIT,#VAL_T
-        ret
-4$:     cjne    a,#UI_MSGI,40$
-        sjmp    31$
-40$:    cjne    a,#UI_MSG,41$
-        ljmp    ui_showl                ; after a message: the page's label
-41$:    ljmp    ui_showv                ; the label's 0.8 s are up: the value
-5$:     mov     a,UIMODE
-        cjne    a,#UI_VAL,9$
-        lcall   ui_val
-        cjne    a,SHOWV,8$              ; changed under it (a CC): redrawn
+        jnz     9$
+        ljmp    ee_flush
 9$:     ret
-8$:     ljmp    ui_drawv
+
+; every 8 ms (lfo_poll, unless MIDI is busy): the display's timers and its three digits, drawn anew (the same bytes: nothing flickers), so that it
+; always shows what is so, whoever changed it
+show_poll:
+        jnb     SAVER,1$
+        mov     a,SEQF
+        jb      acc.0,sav_draw
+        clr     SAVER                   ; stopped: what was there before, but Pr so that the wheel must rest first
+        mov     a,UIMODE
+        jz      1$
+        mov     a,PAGE
+        xrl     a,#PAGE_PR
+        jz      ui_hold
+1$:     mov     a,UIMODE
+        jz      2$
+        cjne    a,#UI_VAL,8$
+2$:     mov     a,UIT                   ; " --" or a value: for good, but while the sequencer runs only SAV_N + 1 times 2 s
+        jnz     5$
+        mov     a,SAVC
+        jz      3$
+        dec     SAVC
+        mov     UIT,#VAL_T
+        sjmp    5$
+3$:     mov     a,SEQF
+        jnb     acc.0,5$
+        setb    SAVER
+        sjmp    sav_draw
+5$:     mov     a,UIMODE
+        jz      6$
+        lcall   ui_val
+        ljmp    ui_drawv
+6$:     mov     a,T256                  ; "3." (drawn at reset) until T256 = SPL_T1, "03" until SPL_T2, then "--"
+        add     a,#256 - SPL_T1
+        jnc     9$
+        mov     dptr,#TXT_V2
+        add     a,#256 - (SPL_T2 - SPL_T1)
+        jnc     7$
+        mov     dptr,#TXT_IDLE
+7$:     ljmp    disp_ctext
+8$:     mov     a,UIT
+        jnz     9$
+        mov     a,UIMODE                ; the label's 0.8 s or the message's 1 s are up
+        cjne    a,#UI_MSGI,81$
+        mov     a,PAGE                  ; nobody chose the page: Pr as above
+        xrl     a,#PAGE_PR
+        jz      ui_hold
+81$:    ljmp    ui_showv
+9$:     ret
+
+; the page's label, and the wheel ignored until it has rested for 0.5 s
+ui_hold:
+        lcall   ui_showl
+        mov     UIMODE,#UI_HOLD
+        ret
+
+; the sequencer runs and nobody touches the panel: one outer segment a step, clockwise round both digits, and each digit's middle
+; bar while a note sounds on its output: the left one OUT L, the right one OUT R (the beat's point is the tick's)
+sav_draw:
+        mov     r3,#0xFF
+        mov     r4,#0xFF
+        mov     a,STEPL
+        jb      acc.7,1$                ; no step yet
+        anl     a,#0x07
+        mov     dptr,#SAVTAB
+        movc    a,@a+dptr
+        mov     r4,a
+        jb      acc.7,1$
+        setb    acc.7                   ; bit 7 = 0: the left digit's
+        mov     r3,a
+        mov     r4,#0xFF
+1$:     lcall   is_p0
+        jnz     3$
+        jnb     GATEF,7$                ; programs 0 and 5: the voice; the second oscillator when it is up (5: always)
+        mov     a,PROG
+        jnz     2$
+        mov     a,O2LVL
+        jz      6$
+2$:     setb    c
+        sjmp    5$
+3$:     lcall   has_303                 ; the others: the 303 or the kick; the (other) drums
+        mov     c,HITL
+        jz      4$
+        mov     c,GATEF
+4$:     jnb     HITR,51$
+5$:     mov     a,r4
+        clr     acc.6
+        mov     r4,a
+51$:    jnc     7$
+6$:     mov     a,r3
+        clr     acc.6
+        mov     r3,a
+7$:     mov     DISP,#0xFF
+        mov     DISP + 1,r3
+        mov     DISP + 2,r4
+        ret
+SAVTAB: .db     0x7E,0xFE,0xFD,0xFB,0xF7,0x77,0x6F,0x5F     ; left a; right a b c d; left d e f
 
 ; A = a page's index: A != 0 when the loaded program uses that page. Uses B, DPTR.
 page_vis:
@@ -794,13 +912,13 @@ page_vis:
         movc    a,@a+dptr
         mov     b,a
         mov     a,PROG
-        mov     dptr,#BITS
-        movc    a,@a+dptr
+        lcall   bitmask
         anl     a,b
         ret
 
-; C = 1 while the rc page's slot number is on show (not its label, nor a message). Uses A.
-on_rc:  mov     a,UIMODE
+; C = 1 while the rc page's slot number is on show (not its label, a message or the steps). Uses A.
+on_rc:  jb      SAVER,8$
+        mov     a,UIMODE
         cjne    a,#UI_VAL,8$
         mov     a,PAGE
         cjne    a,#PAGE_RC,8$
@@ -832,9 +950,6 @@ ui_key: mov     r7,a
         cjne    a,#ACT_TOGGLE,20$
         mov     a,PAGE                  ; on the rc page this key loads the slot shown, in every program
         cjne    a,#PAGE_RC,20$
-        mov     a,UIMODE
-        anl     a,#0xFE
-        jz      20$                     ; (idle: the page is not on show)
         lcall   on_rc
         mov     b,#J_LOAD + J_PANEL
         jnc     24$
@@ -911,34 +1026,32 @@ ui_key: mov     r7,a
         anl     a,#0x07
         orl     a,b
         mov     JREQ,a
-        sjmp    ui_showv                ; (the slot stays on show for its time from here)
+        sjmp    ui_showv
 
-; DPTR -> three characters shown for 1 s; then the page's label and value, or the idle display if that (or a label the
-; wheel must not act on yet) was there before
+; DPTR -> three characters shown for 1 s, then the page's value
 ui_msg: lcall   disp_ctext
 ui_msgt:
         mov     a,UIMODE
-        add     a,#256 - UI_MSG
-        add     a,#256 - 3              ; C = 0: UI_MSG UI_LBL UI_VAL
-        mov     UIMODE,#UI_MSGI
-        jc      1$
         mov     UIMODE,#UI_MSG
-1$:     mov     UIT,#MSG_T
-        mov     SHOWN,#SH_UI
+        add     a,#256 - UI_MSG         ; no page was on show (UI_IDLE, UI_MSGI), or Pr with the wheel held: UI_MSGI
+        cjne    a,#UI_HOLD - UI_MSG,1$
+1$:     jc      2$
+        mov     UIMODE,#UI_MSGI
+2$:     mov     UIT,#MSG_T
         ret
 
 ; A = a random pattern's number 1-127: drawn with the left digit's point lit
 rnd_draw:
+        setb    POINT
         clr     c
         lcall   disp_number
-        anl     DISP + 1,#0x7F
+        clr     POINT
         ret
 
 ; the current page's label for 0.8 s: the half digit blank, the two label characters
 ui_showl:
         mov     UIMODE,#UI_LBL
         mov     UIT,#LBL_T
-        mov     SHOWN,#SH_UI
         mov     a,#PG_L1
         lcall   pgf
         mov     r3,a
@@ -947,18 +1060,14 @@ ui_showl:
         mov     r4,a
         mov     r2,#0x20
         ljmp    disp_text3
-; the current page's value until 2 s from now, 8 s on the setups page
+; the current page's value, for good
 ui_showv:
         mov     UIMODE,#UI_VAL
         mov     UIT,#VAL_T
-        mov     SHOWN,#SH_UI
-        mov     a,PAGE
-        cjne    a,#PAGE_RC,1$
-        mov     SHOWN,#SH_UI + RC_N
-1$:     lcall   ui_val
+        mov     SAVC,#SAV_N
+        lcall   ui_val
 ; A = the value: drawn as a plain number 0-199 (0-127 in practice: the half digit shows the 1 of 100-127)
 ui_drawv:
-        mov     SHOWV,a
         mov     r7,a
         mov     a,#PG_FLAGS
         lcall   pgf
@@ -995,22 +1104,23 @@ ui_drawv:
         ljmp    disp_snum
 
 ; A = the wheel steps (signed): the current page's value moves by that many (x ACC_K when the step before was
-; less than ~120 ms ago), clamped to 0..max, is set (ui_set) and shown. With the display idle (or a message on it that came
-; while idle): only the page is shown, and steps in the next 0.3 s are part of that movement. The Pr page, woken so or come
-; by itself (panel_poll): every step until the wheel has rested for 0.5 s is.
+; less than ~120 ms ago), clamped to 0..max, is set (ui_set) and shown. From " --", the steps' display or a message that came
+; from there only the page is shown,
+; and steps in the next 0.3 s are part of that movement. The Pr page, come so or by itself (panel_poll): every step until the
+; wheel has rested for 0.5 s is.
 ui_wheel:
         mov     r6,a                    ; n, signed
+        jbc     SAVER,0$
         mov     a,UIMODE
-        anl     a,#0xFE
-        jnz     10$
-        lcall   ui_showl
-        mov     UIMODE,#UI_WAKE
-        mov     a,PAGE
+        cjne    a,#UI_MSG,13$
+13$:    jnc     10$
+0$:     mov     a,PAGE
         cjne    a,#PAGE_PR,9$
-        mov     UIMODE,#UI_HOLD
-9$:     ret
-10$:    mov     a,UIMODE
-        cjne    a,#UI_HOLD,12$
+        ljmp    ui_hold
+9$:     lcall   ui_showl
+        mov     UIMODE,#UI_WAKE
+        ret
+10$:    cjne    a,#UI_HOLD,12$
         mov     a,UIT
         add     a,#256 - (LBL_T - HOLD_N)
         jnc     11$
@@ -1077,49 +1187,42 @@ mulsat: mul     ab
         mov     a,#0xFF
 1$:     ret
 
-; A = page index: it becomes the current page. A settings byte still waiting is written first; a settings page
-; starts from the setting now in force (its IRAM copy of the EEPROM byte; above max: max).
+; A = page index: it becomes the current page. A settings byte still waiting is written first.
 ui_page:
         push    acc
         lcall   ee_flush
         pop     acc
-        cjne    a,#PAGE_RC,11$
+        cjne    a,#PAGE_RC,1$
         mov     EEVAL,#0                ; the rc page starts at slot 0
-11$:    mov     PAGE,a
-        mov     a,#PG_FLAGS
-        lcall   pgf
-        jnb     acc.7,9$
-        mov     a,#PG_SLOT
-        lcall   pgf
-        add     a,#CHAN
-        mov     r0,a
-        mov     a,#PG_MAX
-        lcall   pgf
-        mov     r5,a
-        clr     c
-        subb    a,@r0
-        mov     a,@r0
-        jnc     1$
-        mov     a,r5
-1$:     mov     EEVAL,a
-9$:     ret
+1$:     mov     PAGE,a
+        ret
 
-; A = the current page's value: VALS[slot - 0x20], or EEVAL on a settings page. Uses R0, B, DPTR.
+; A = the current page's value: VALS[slot - 0x20]; on a settings page EEVAL while it waits to be written, else the setting in force
+; (its IRAM copy of the EEPROM byte). Above the page's max: max. Uses R0, B, DPTR, on the tempo page also R2-R4.
 ui_val: mov     a,#PG_FLAGS
         lcall   pgf
         jnb     acc.6,0$
         ljmp    virt_get
-0$:     mov     a,#PG_FLAGS
+0$:     mov     r0,#VALS - K_CC
+        jnb     acc.7,1$
+        mov     r0,#CHAN
+        mov     a,EEPEND
+        jz      1$
+        mov     a,EEVAL
+        ret
+1$:     mov     a,#PG_SLOT
         lcall   pgf
-        jb      acc.7,1$
-        mov     a,#PG_SLOT
-        lcall   pgf
-        add     a,#VALS - K_CC
+        add     a,r0
         mov     r0,a
+        mov     a,#PG_MAX
+        lcall   pgf
+        clr     c
+        subb    a,@r0
         mov     a,@r0
-        ret
-1$:     mov     a,EEVAL
-        ret
+        jnc     2$
+        mov     a,#PG_MAX
+        ljmp    pgf
+2$:     ret
 
 ; A = the current page's new value. A coefficient page: VALS and the coefficient (value << 24, as the CC path does)
 ; at once. A settings page: EEVAL, written to the EEPROM by panel_poll when EET runs out (1 s after the last step).
@@ -1218,8 +1321,8 @@ disp_snum:
         cpl     a
         setb    c
 ; A = 0..199 (above: 199), C = 1 for a minus sign: the number on banks 0x44-0x46: the half
-; digit "1", "-" or "-1", the tens blank when it and the hundreds are 0, the units always. No
-; decimal point. Uses A, B, DPTR, F0, F1.
+; digit "1", "-" or "-1", the tens blank when it and the hundreds are 0, the units always. POINT:
+; the tens' decimal point. Uses A, B, DPTR, F0, F1.
 disp_number:
         mov     psw.5,c                 ; F0: minus
         cjne    a,#200,1$
@@ -1242,6 +1345,8 @@ disp_number:
         jb      psw.1,5$
         mov     a,#0x20 - 0x30          ; leading zero: blank
 5$:     add     a,#0x30
+        mov     c,POINT
+        mov     acc.7,c
         lcall   chseg
         mov     DISP + 1,a
         clr     a                       ; the half digit: minus x 2 + hundreds
@@ -1326,8 +1431,8 @@ led_poll:
 2$:     mov     r0,#DSEED
         mov     a,@r0
         jz      3$
-        mov     a,PROG
-        jz      3$                      ; (program 0 has no drums)
+        lcall   is_p0
+        jz      3$                      ; (programs 0 and 5 have no drums)
         mov     a,r6
         setb    acc.2
         mov     r6,a
@@ -1338,7 +1443,8 @@ led_poll:
         mov     a,r6
         setb    acc.3
         mov     r6,a
-4$:     mov     a,UIMODE
+4$:     jb      SAVER,7$
+        mov     a,UIMODE
         add     a,#256 - UI_LBL
         jnc     7$                      ; no page on show
         mov     a,PAGE
@@ -1390,39 +1496,7 @@ led_poll:
         mov     DISP + 7,r3
         ret
 
-; The power-on display, then the idle display, redrawn only when it changes; nothing while the UI has the display:
-; "3." (drawn at reset) until T256 = SPL_T1, "03" until T256 = SPL_T2 (together "3.03": the half digit cannot show a
-; 3, so 3.03 does not fit in one frame), then the number of the held note (0-127) while the gate is on, "--" with none.
-; SHOWN: 0 "3.", 1 "03", 2 "--", 0x80 + n note n; the UI sets 3 (SH_UI) when it draws, so idle is redrawn after it.
-disp_poll:
-        mov     a,UIMODE
-        jnz     9$                      ; the UI has the display
-        mov     a,T256
-        clr     c
-        subb    a,#SPL_T1
-        jc      9$
-        mov     a,T256
-        clr     c
-        subb    a,#SPL_T2
-        mov     a,#1
-        jc      1$
-        mov     a,#2
-        jnb     GATEF,1$
-        mov     a,CURNOTE
-        orl     a,#0x80
-1$:     cjne    a,SHOWN,2$
-9$:     ret
-2$:     mov     SHOWN,a
-        jnb     acc.7,3$
-        anl     a,#0x7F
-        clr     c
-        ljmp    disp_number
-3$:     mov     dptr,#TXT_V2
-        cjne    a,#1,4$
-        sjmp    5$
-4$:     mov     dptr,#TXT_IDLE
-5$:     ljmp    disp_ctext
-
+; the words
 TXT_V1: .db     0x20,0x33 + 0x80,0x20   ; " 3. "
 TXT_V2: .db     0x20,0x30,0x33          ; " 03"
 TXT_GO: .ascii  " Go"                   ; the sequencer runs
@@ -1470,20 +1544,25 @@ auto_poll:
         mov     dptr,#EE_MARK
         lcall   ee_rd
         cjne    a,#AL_MARK,1$           ; 0xA3: the EEPROM program; 0: no program at all (a dev setting); else the ROM voice
+        lcall   all_reads               ; an EEPROM program of the 303 family reads the same constants and panel values. They are
+        lcall   rom_consts              ; written while a program runs that reads every slot
         mov     dptr,#0
         mov     r2,#<BOOTLEN
         mov     r3,#>BOOTLEN
         lcall   ee_stream
-        ljmp    rom_consts              ; an EEPROM program of the 303 family reads the same constants and panel values
-1$:     jz      9$
+        ljmp    own_prog
+1$:     jz      2$
         ljmp    mode_go                 ; with the values boot_sound found
+2$:     ljmp    own_prog                ; (the boot program stays, which does not read all the 8051 writes: RMAP is empty)
 9$:     ret
 
-rom_default:
-        lcall   rom_load
 rom_consts:
         lcall   vconst
-        ljmp    ui_defaults
+        lcall   ram_defaults
+        ljmp    ui_apply
+rom_default:
+        lcall   ram_defaults
+        ljmp    prog_load
 
 ; every slot the 8051 may write that the program reads: its start value (0 for states, the constants, the kit's settings),
 ; written once after a program load (build_fw303.vinit: VINIT1-5)
@@ -1502,6 +1581,7 @@ vconst: mov     r0,#KNOBS               ; the hit knobs back to the middle
         inc     r0
         cjne    r0,#SNLVL + 7,7$
         anl     SEQSP,#0x7F             ; a new program: no FX mode
+        anl     SEQF,#~SF_KITD          ; ... and the 606's settings
         mov     r0,#DSTEP               ; a new program: the synced delay time is written again
         mov     @r0,#0
         lcall   progtab
@@ -1530,7 +1610,15 @@ get_kit:
         ret
 1$:     cjne    a,#P_MAX,2$
         mov     a,#KIT_MAX
-2$:     ret
+        ret
+2$:     cjne    a,#P_USER,3$
+        clr     a
+3$:     ret
+; A = 0 in the programs that take all of the full 303's notes, CCs and pages, and have no drums: 0 and 5
+is_p0:  mov     a,PROG
+        jz      1$
+        xrl     a,#P_USER
+1$:     ret
 ; DPTR <- PROGTAB + 8 x mode; A = 0 on return
 progtab:
         lcall   get_mode
@@ -1549,6 +1637,7 @@ progtab:
 ; holds no autoload program, by a program change, or by 08 romload.
 rom_load:
         setb    ALDONE                  ; a program is in: no automatic load any more, writes go through
+        setb    RM_HOST
         lcall   load_cmd
         lcall   progtab                 ; words hi lo, their number lo, blocks of 256 begun, zero words to add
         movc    a,@a+dptr
@@ -1576,13 +1665,18 @@ rom_load:
 1$:     mov     a,#0x6F
         ljmp    dsp_cmd
 
-; write one coefficient (W0-W3) to slot B, unless the loaded program never reads it (a write lands only when
-; the program reads the slot). Keeps R0-R7 but what dsp_wr uses (R0, R6).
+; write one coefficient (W0-W3) to slot B, unless the loaded program never reads it: such a write stays stuck in the host port, and the
+; next one, to whatever slot, is stored with its data. Keeps R0-R7 but what dsp_wr uses (R0, R6).
 vwr:    jb      ALDONE,7$
-        ret                             ; boot57 still runs: writes wait for a program
-7$:     mov     a,PROG
-        jz      9$                      ; program 0 reads everything the 8051 writes
-        push    dpl
+9$:     ret                             ; boot57 still runs: writes wait for a program
+7$:     mov     a,LDIX
+        jnz     rm_wr                   ; one loaded by SysEx
+        mov     a,PROG                  ; (is_p0, in line: this runs for every write)
+        jz      6$                      ; program 0 reads everything the 8051 writes
+        cjne    a,#P_USER,8$
+        sjmp    rm_wr
+6$:     ljmp    dsp_wr
+8$:     push    dpl
         push    dph
         dec     a                       ; READS: 32 bytes each for programs 1-4
         swap    a
@@ -1592,23 +1686,158 @@ vwr:    jb      ALDONE,7$
         clr     a
         addc    a,#>READS
         mov     dph,a
-1$:     mov     a,b
+        mov     a,b
         swap    a
         rl      a
         anl     a,#0x1F                 ; slot >> 3
         movc    a,@a+dptr
+        pop     dph
+        pop     dpl
         mov     r6,a
         mov     a,b
         anl     a,#0x07
-        mov     dptr,#BITS
-        movc    a,@a+dptr
+        lcall   bitmask
         anl     a,r6
-        pop     dph
-        pop     dpl
-        jnz     9$
+        jnz     6$
         ret
-9$:     ljmp    dsp_wr
-BITS:   .db     1,2,4,8,16,32,64,128
+; the same for a slot that every built-in program with a 303 voice reads: only another program is asked
+cwr:    mov     a,LDIX
+        jnz     rm_wr
+        mov     a,PROG
+        cjne    a,#P_USER,rm_ok
+; ... a program that is not built in: RMAP, made from its instructions as they came, says what it reads
+rm_wr:  mov     a,b
+        lcall   rm_bit
+        anl     a,@r0
+        jz      rm_no
+rm_ok:  ljmp    dsp_wr
+rm_no:  ret
+
+; ---- what a program that is not built in reads ----------------------------------------------------------------------------------
+; A = a slot: R0 = its byte in RMAP, A = its bit; A = 0 for a slot the 8051 never writes. R6 = the slot.
+rm_bit: mov     r6,a
+        cjne    a,#0x30,5$
+        sjmp    3$
+5$:     cjne    a,#K_O2MIX,1$
+        mov     a,#0x30
+        mov     r6,a
+1$:     swap    a
+        rl      a
+        anl     a,#0x1F
+        add     a,#256 - 2              ; 0x10-0x3F: 0-5
+        jnc     3$
+        cjne    a,#7,2$                 ; 0x48-0x4F: 6
+        dec     a
+        sjmp    4$
+2$:     jnc     3$
+        cjne    a,#6,4$
+3$:     clr     a
+        ret
+4$:     add     a,#RMAP
+        mov     r0,a
+        mov     a,r6
+        anl     a,#0x07
+; A = 0-7: A = the bit of that number
+bitmask:
+        inc     a
+        movc    a,@a+pc
+        ret
+        .db     1,2,4,8,16,32,64,128
+
+; a new program comes: nothing read yet. Uses A, R0.
+rm_start:
+        anl     UFLAGS,#0x1F
+        mov     r0,#RMAP
+        clr     a
+1$:     mov     @r0,a
+        inc     r0
+        cjne    r0,#RMAP + 7,1$
+        mov     r0,#RM_CA
+        mov     @r0,a
+        ret
+
+; W0-W2 = its next instruction: the slot it reads goes into RMAP. Counted are reads that happen in every sample for certain: c(xx), and
+; c* after an lcak (each c*+ one on), up to the first branch or lcac or the idle. A slot missed only leaves a control without effect; one
+; too many would let a write get stuck. RM_HOST: it has lacc c(ff) and lpc c* after it, the end that answers host reads.
+; Uses A, B, R0, R5, R6.
+rm_word:
+        mov     r6,W2
+        mov     a,W0
+        cjne    a,#0x48,1$
+        mov     a,W1
+        cjne    a,#0x05,2$
+        cjne    r6,#0xFF,2$
+        setb    RM_FF
+1$:     cjne    a,#0x01,2$
+        mov     a,W1
+        cjne    a,#0x88,2$
+        jnb     RM_FF,2$
+        setb    RM_HOST
+2$:     jb      RM_DONE,9$
+        mov     r0,#RM_CA
+        mov     a,W0
+        add     a,#4
+        jc      6$                      ; category 3
+        mov     r5,#0                   ; how far CA moves
+        mov     a,W1
+        mov     c,acc.1
+        jnb     acc.2,3$                ; the d operand has the address: c* or c*+
+        jb      acc.0,4$                ; c(xx)
+        mov     a,r6
+        mov     c,acc.7
+3$:     clr     a
+        rlc     a
+        mov     r5,a
+        mov     a,@r0
+        mov     r6,a                    ; (not known: 0, which rm_bit does not have, and it stays 0)
+        jz      4$
+        add     a,r5
+        mov     @r0,a
+4$:     mov     a,W0
+        anl     a,#0x03
+        jnz     42$
+        mov     a,W1
+        anl     a,#0xF8
+        cjne    a,#0x40,42$
+        mov     @r0,#0                  ; lcaa: CA is not known any more
+42$:    mov     a,W0                    ; does the category 1 operation read a coefficient
+        rr      a
+        rr      a
+        anl     a,#0x3F
+        mov     b,#8
+        div     ab                      ; A = its number / 8, B = the rest
+        add     a,#RMOPS - 41$
+        movc    a,@a+pc
+41$:    xch     a,b
+        lcall   bitmask
+        anl     a,b
+        jz      5$
+        mov     a,r6
+        lcall   rm_bit
+        jz      9$
+        orl     a,@r0
+        mov     @r0,a
+9$:     ret
+5$:     mov     a,r5                    ; no: nor is it if it moved
+        jz      9$
+7$:     mov     @r0,#0
+        ret
+6$:     jz      61$                     ; FC
+        dec     a
+        jz      9$                      ; FD: lirk, lbrk
+8$:     setb    RM_DONE                 ; FE, FF: lcac and the branches
+        ret
+61$:    mov     a,W1
+        anl     a,#0xF8
+        cjne    a,#0xC0,62$
+        mov     a,r6                    ; lcak
+        mov     @r0,a
+        ret
+62$:    cjne    a,#0x80,63$
+        sjmp    7$                      ; rptk: what follows may move CA many times
+63$:    cjne    a,#0x40,9$
+        sjmp    8$                      ; idle
+RMOPS:  .db     0xD0,0x34,0x64,0x1B,0x56,0x73,0x08,0x03     ; bit n of byte m: category 1 operation 8 m + n has a c operand
 
 ; write a list of R7 records (slot, 4 bytes MSB first) at DPTR: start values or a hit, whose slots the loaded program all reads
 ; (build_fw303.py checks it), so not through vwr. Uses A, B, R0, R6; DPTR = the end of the list.
@@ -1643,19 +1872,78 @@ prog_set:
 ; load the program of the current mode, its slots' start values, then the panel's values
 mode_load:
         mov     INLEV,#0                ; a new program: no live input, and a drum decay that an LFO moves back to 64, as
-        mov     r0,#LFO1 + L_BASE       ; the other drum controls (a saved setup sets its own: mode_go)
+        lcall   lfo_base64              ; the other drum controls (a saved setup sets its own: mode_go)
+mode_go:
+        lcall   gate_free
+        jb      ALDONE,prog_load
+        jb      SNDOK,prog_load
+        ljmp    rom_default             ; before the auto load (which this load replaces): the panel defaults too, or
+                                        ; VALS would be applied as the cleared zeros (no level: silence)
+; the program PROG names, with its start values and the panel's. Program 5 comes as it is stored, without the panel's; if there is
+; no good one, program 0.
+prog_load:
+        mov     a,PROG
+        cjne    a,#P_USER,1$
+        lcall   p5_load
+        jnc     2$
+        mov     PROG,#0
+1$:     lcall   rom_load
+        lcall   vconst
+        lcall   kit_sync
+        ljmp    ui_apply
+2$:     ret
+
+lfo_base64:
+        mov     r0,#LFO1 + L_BASE
         mov     @r0,#64
         mov     r0,#LFO2 + L_BASE
         mov     @r0,#64
-mode_go:
-        lcall   gate_free
-        jb      ALDONE,1$
-        jb      SNDOK,1$
-        ljmp    rom_default             ; before the auto load (which this load replaces): the panel defaults too, or
-                                        ; VALS would be applied as the cleared zeros (no level: silence)
-1$:     lcall   rom_load
-        lcall   vconst
-        ljmp    ui_apply
+        ret
+
+; ---- the kit of programs 1 and 3 ------------------------------------------------------------------------------------------------
+; Their drums with the 606's settings or the 808's: the DSP program is the same. The 808's come from the 808 program's own tables.
+; A: bit 7 = the kit wanted, as SF_KIT. Another one than before: all its controls at 64, as after a program change.
+kit_set:
+        xrl     a,SEQF
+        jb      acc.7,1$
+        ret
+1$:     xrl     SEQF,#SF_KIT
+        lcall   get_kit
+        cjne    a,#1,kit_sync           ; (the other programs: remembered)
+        lcall   lfo_base64
+; the DSP's settings follow the kit wanted, when they do not yet. Uses R0-R7, B, DPTR.
+kit_sync:
+        jb      LDOPEN,9$               ; (a load by SysEx: nothing gets to the DSP, and KNOBS holds RM_CA)
+        lcall   get_kit
+        cjne    a,#1,9$
+        mov     a,SEQF
+        swap    a
+        xrl     a,SEQF
+        jnb     acc.3,9$
+        xrl     SEQF,#SF_KITD
+        mov     W3,#0x9A                ; the hats' highpass has no control: 0x3999999A or 0x7999999A
+        mov     W2,#0x99
+        mov     W1,#0x99
+        mov     a,SEQF
+        rl      a
+        rl      a
+        rl      a
+        anl     a,#0x40
+        orl     a,#0x39
+        mov     W0,a
+        mov     b,#SLOT_HHP
+        lcall   vwr
+        push    D1                      ; (a half-received message keeps them)
+        push    D2
+        mov     D1,#20
+        mov     D2,#64
+1$:     lcall   drum_ccs
+        inc     D1
+        mov     a,D1
+        cjne    a,#32,1$
+        pop     D2
+        pop     D1
+9$:     ret
 
 ; no note sounds, no gate is the sequencer's
 gate_free:
@@ -1667,7 +1955,8 @@ gate_free:
 load_poll:
         jnb     LDOPEN,9$
         mov     a,LDT
-        jz      mode_go
+        jnz     9$
+        ljmp    mode_go
 9$:     ret
 ; command 0x66, a program load begins; one that was open is ended first. The next words are the program PROG names.
 load_cmd:
@@ -1679,10 +1968,7 @@ load_cmd:
         mov     a,#0x66
         ljmp    dsp_cmd
 
-; the panel's values <- UI_DEFAULTS, then applied
-ui_defaults:
-        lcall   ram_defaults
-        sjmp    ui_apply
+; the panel's values <- UI_DEFAULTS
 ram_defaults:
         setb    SNDOK
         lcall   o2_defaults
@@ -1699,29 +1985,21 @@ ram_defaults:
         inc     r1
         cjne    r1,#N_VALS,1$
         ret
-; every value through voice_param: the panel's (VALS), then CC 87-101's defaults
+; every value of the panel (VALS) through voice_param
 ui_apply:
         mov     r1,#0
-1$:     cjne    r1,#N_VALS,2$
-2$:     jnc     3$
+1$:     mov     a,r1
+        add     a,#K_CC
+        mov     b,a
         mov     a,r1
         add     a,#VALS
         mov     r0,a
         mov     a,@r0
-        sjmp    4$
-3$:     mov     a,r1
-        mov     dptr,#UI_DEFAULTS
-        movc    a,@a+dptr
-4$:     mov     r2,a
-        mov     a,r1
-        add     a,#K_CC
-        mov     b,a
-        mov     a,r2
         push    0x01
         lcall   voice_param
         pop     0x01
         inc     r1
-        cjne    r1,#CC_N,1$
+        cjne    r1,#N_VALS,1$
         ljmp    o2_apply                ; the second oscillator (program 0)
 
 ; A = value 0-127, B = slot 0x20-0x2F (the panel's / CC 70 + n): slot <- value << 24 (the raw copy), then the
@@ -1733,11 +2011,8 @@ voice_param:
         clr     c
         subb    a,#0x30                 ; slots 0x30-0x3F (CC 86-101) have no raw copy: they are voice state
         jnc     5$
+        lcall   w_zero
         mov     W0,r2
-        clr     a
-        mov     W1,a
-        mov     W2,a
-        mov     W3,a
         mov     b,r3
         lcall   vwr
 5$:     mov     a,r3
@@ -1868,10 +2143,10 @@ st:     cjne    a,#0xF7,1$
 4$:     jnc     5$
         mov     RS,a                    ; 80-EF: a channel message starts
         ret
-5$:     mov     RS,#0                   ; F1-F6: system common, its data bytes dropped
+5$:     mov     RS,#0                   ; F1-F6: system common (or RX_GAP), the data bytes after it dropped
         ret
 
-; Cn: programs 0-4 (build_fw303.PROGRAMS)
+; Cn: programs 0-4 (build_fw303.PROGRAMS), and 5 when the EEPROM holds a good one
 pc_msg: mov     a,PCMODE
         jnb     acc.0,9$
         mov     a,CHAN
@@ -1881,17 +2156,20 @@ pc_msg: mov     a,PCMODE
         anl     a,#0x0F
         jnz     9$
         mov     a,D1
-        clr     c
-        subb    a,#NPROG
-        jnc     9$                      ; there are five programs
-        mov     a,D1
+        cjne    a,#P_USER,1$
+        jnb     P5OK,9$
+        lcall   prog_set                ; (up to 0.19 s)
+        ljmp    seq_sync
+1$:     jnc     9$
         ljmp    prog_set
 9$:     ret
 
 ; a whole channel message: RS, D1, D2
 chmsg:  mov     a,PROG
         jz      7$
-        mov     a,DCH                   ; a program with drums: the drum channel is theirs, whatever the 303's channel is
+        cjne    a,#P_USER,1$
+        sjmp    7$
+1$:        mov     a,DCH                   ; a program with drums: the drum channel is theirs, whatever the 303's channel is
         dec     a
         xrl     a,RS
         anl     a,#0x0F
@@ -1903,6 +2181,8 @@ chmsg:  mov     a,PROG
         jz      8$
         ljmp    drum_note
 6$:     cjne    a,#0xB0,65$
+        mov     a,CCMODE
+        jnb     acc.0,8$                ; CC receive off (as in cc)
         mov     a,D1
         orl     a,#0x80
         lcall   lfo_base
@@ -1958,17 +2238,9 @@ gate_off:
         sjmp    acc_gate
 ; C = 1: c(1F) <- 0, C = 0: c(1F) <- 0x7FFFFFFF (the voice's accent "capacitor" charges while it is high)
 acc_gate:
-        clr     a
-        mov     W0,a
-        mov     W1,a
-        mov     W2,a
-        mov     W3,a
+        lcall   w_zero                  ; (keeps C)
         jc      1$
-        mov     a,#0xFF
-        mov     W1,a
-        mov     W2,a
-        mov     W3,a
-        mov     W0,#0x7F
+        lcall   w_full
 1$:     mov     b,#K_ACCG
         ljmp    vwr                     ; (not every program reads it)
 note_put:
@@ -1990,7 +2262,7 @@ cc:     mov     a,CCMODE
         clr     c
         subb    a,#CC_DSYNC
         jc      46$
-        cjne    a,#5,45$
+        cjne    a,#6,45$
 45$:    jnc     46$
         ljmp    cc_more
 46$:    mov     a,D1
@@ -2026,15 +2298,13 @@ cc:     mov     a,CCMODE
 1$:     clr     c
         subb    a,#CC_LO
         jc      9$
-        cjne    a,#CC_N,2$
+        cjne    a,#N_VALS,2$
 2$:     jnc     9$
         mov     b,a
-        cjne    a,#N_VALS,3$
-3$:     jnc     4$                      ; CC 87 up: no panel value
         add     a,#VALS
         mov     r0,a
         mov     @r0,D2                  ; the panel's copy: the display follows the CC
-4$:     mov     a,b
+        mov     a,b
         add     a,#K_CC
         mov     b,a
         mov     a,D2
@@ -2191,7 +2461,7 @@ gen_drums:
         orl     a,#0x04
 9$:     ret
 
-; CC 114-118 (A = 0-4), D2 = value
+; CC 114-119 (A = 0-5), D2 = value
 cc_more:
         jz      1$
         ljmp    cc_115
@@ -2228,10 +2498,15 @@ cc_115: dec     a
         mov     a,D2
         mov     @r0,a
 9$:     ret
-4$:     dec     a                       ; 0 = 117 save, else 118 recall
-        mov     b,#J_SAVE
+4$:     dec     a
+        mov     b,#J_SAVE               ; 117 save
         jz      5$
-        mov     b,#J_LOAD
+        dec     a
+        mov     b,#J_LOAD               ; 118 recall
+        jz      5$
+        mov     a,D2                    ; 119: 64 and up the 808
+        rl      a
+        ljmp    kit_set
 5$:     mov     a,D2
         anl     a,#0x07
         orl     a,b
@@ -2285,42 +2560,48 @@ slot_poll:
         dec     a
         jz      sl_chk
         dec     a
-        jz      sl_park
-        dec     a
-        jz      sl_take
+        jnz     24$
+        ljmp    sl_park
+24$:    dec     a
+        jnz     23$
+        ljmp    sl_take
+23$:
 ; stage 7: the program. A load of 20 ms: wait for no MIDI bytes, 256 passes at most
         mov     a,JSUM
         cjne    a,PROG,3$
-        mov     a,LDIX
+        cjne    a,#P_USER,30$
+        sjmp    3$                      ; (program 5: as it is stored, so always loaded)
+30$:    mov     a,LDIX
         jnz     3$                      ; (the DSP has another one, loaded by SysEx)
         clr     a                       ; the program that runs: FX mode off, then only the values
         lcall   fx_set
         mov     r0,#DSTEP
         mov     @r0,#0
         lcall   ui_apply
+        lcall   kit_sync
         sjmp    5$
 3$:     mov     a,r7
         jz      4$
         inc     JTRY
         mov     a,JTRY
         jnz     9$
-4$:     mov     PROG,JSUM
+4$:     lcall   seq_sync                ; (program 5 may come before and after this one)
+        mov     PROG,JSUM
         lcall   mode_go
+        lcall   seq_sync
 5$:     mov     dptr,#TXT_LD
 ; the job is done; DPTR = the word for it: shown always when it was asked for at the panel, else if the rc page is on show
 sl_done:
         mov     r7,JOB
         mov     JOB,#0
+        lcall   rc_look
+        mov     a,r7
+        jb      acc.3,7$                ; J_PANEL
         mov     a,PAGE
         cjne    a,#PAGE_RC,6$
-        anl     EEVAL,#0x07             ; looked at again
-        mov     a,UIMODE
-        anl     a,#0xFE
-        jnz     7$
-6$:     mov     a,r7
-        jb      acc.3,7$                ; J_PANEL
-        ret
+        jb      SAVER,6$
 7$:     ljmp    ui_msg
+6$:     ret
 
 sl_next:
         mov     a,JOB
@@ -2403,6 +2684,13 @@ lfo_park:
         ljmp    lfo_write
 1$:     ret
 
+; the rc page's slot is looked at again
+rc_look:
+        mov     a,PAGE
+        cjne    a,#PAGE_RC,1$
+        anl     EEVAL,#0x07
+1$:     ret
+
 ; DPTR <- EEPROM address of setup A & 7
 slot_dptr:
         anl     a,#0x07
@@ -2476,9 +2764,7 @@ slot_scan:
         lcall   i2c_rd                  ; the checksum
         xrl     a,r6
         orl     a,r1
-        push    acc
-        lcall   i2c_stop
-        pop     acc
+        lcall   i2c_stop                ; (keeps A)
         clr     c
         jnz     4$
         setb    c
@@ -2514,9 +2800,11 @@ snd_get:
         clr     c
         subb    a,#STEP_MIN
         ret
-1$:     cjne    r3,#0x70,2$
+1$:     cjne    r0,#SEQSP,2$
         anl     a,#0x70
-2$:     ret
+2$:     cjne    r0,#SEQF,3$
+        anl     a,#0xF0                 ; (and SF_KIT)
+3$:     ret
 
 ; r2 = a value (at most r3) for IRAM address r0. The UART ISR changes SEQSP and SEQF too: single instructions on them.
 snd_set:
@@ -2527,26 +2815,33 @@ snd_set:
 1$:     cjne    r0,#PROG,2$
         mov     JSUM,a                  ; not yet: the old program still runs
         ret
-2$:     cjne    r3,#0x70,4$
+2$:     cjne    r0,#SEQSP,3$
         anl     a,#0x70
-        cjne    r0,#SEQSP,3$
         anl     SEQSP,#0x8F
         orl     SEQSP,a
         ret
-3$:     anl     SEQF,#0x8F
+3$:     cjne    r0,#SEQF,4$
+        anl     a,#0xF0
+        anl     SEQF,#0x0F
         orl     SEQF,a
         ret
 4$:     mov     @r0,a
         ret
 
 ; the panel's pages that are not coefficients (flags bit 6; the slot is the id): 0 program, 1 bass pattern, 2 drum
-; pattern, 3 delay sync, 4 tempo in BPM, 5 the setup slot (bit 7 used, bit 6 empty), 6 live input, 7 FX mode, 8-12 the second oscillator
+; pattern, 3 delay sync, 4 tempo in BPM, 5 the setup slot (bit 7 used, bit 6 empty), 6 live input, 7 FX mode, 8-12 the second oscillator,
+; 13 the kit of programs 1 and 3
 virt_get:
         mov     a,#PG_SLOT
         lcall   pgf
         jnz     11$
         ljmp    get_mode
-11$:    cjne    a,#8,12$
+11$:    cjne    a,#13,10$
+        mov     a,SEQF                  ; SF_KIT
+        rl      a
+        anl     a,#0x01
+        ret
+10$:    cjne    a,#8,12$
 12$:    jc      1$
         add     a,#O2WAVE - 8
         mov     r0,a
@@ -2577,10 +2872,7 @@ virt_get:
         ret
 4$:     dec     a
         jnz     5$
-        mov     a,STEPMS
-        mov     dptr,#MSBPM
-        movc    a,@a+dptr
-        ret
+        ljmp    bpm
 5$:     dec     a
         jnz     6$
         mov     a,EEVAL
@@ -2601,8 +2893,17 @@ virt_set:
         lcall   pgf
         jnz     11$
         mov     a,r6
-        ljmp    prog_set
-11$:    cjne    a,#8,12$
+        cjne    a,#P_USER,10$
+        jb      P5OK,10$
+        cjne    a,PROG,13$              ; there is none (any more): 4 is the last, but one that still runs stays
+        ret
+13$:    dec     a
+10$:    ljmp    prog_set
+11$:    cjne    a,#13,14$
+        mov     a,r6
+        rr      a
+        ljmp    kit_set
+14$:    cjne    a,#8,12$
 12$:    jc      1$
         add     a,#O2WAVE - 8
         mov     r0,a
@@ -2631,18 +2932,13 @@ virt_set:
         subb    a,#60
         jnc     41$
         mov     r6,#60                  ; under the range: 60
-        clr     a
-41$:    mov     r5,a
-        mov     a,STEPMS
-        mov     dptr,#MSBPM
-        movc    a,@a+dptr
+41$:    lcall   bpm
         clr     c
         subb    a,r6                    ; shown - new
         jz      9$                      ; at an end of the range, which the tempo may lie beyond: as it is
         mov     F0,c                    ; 1: faster
-        mov     a,r5
-        mov     dptr,#BPMMS
-        movc    a,@a+dptr
+        mov     a,r6
+        lcall   d15000
         cjne    a,STEPMS,44$
         mov     a,STEPMS                ; the same ms a 16th: move one, the way the wheel turned
         jb      F0,42$
@@ -2662,6 +2958,54 @@ virt_set:
 7$:     mov     a,r6
         ljmp    fx_set
 
+; A = the tempo in BPM as shown, 60-199, from STEPMS (50-250). Uses B, R0, R2-R4.
+bpm:    mov     a,STEPMS
+        cjne    a,#76,1$
+1$:     jnc     d15000
+        mov     a,#199
+        ret
+; A = 60-250: 15000 / A, rounded: BPM <-> ms per 16th. Uses B, R0, R2-R4.
+d15000: mov     b,a
+        cjne    a,#240,1$               ; (62.5 is shown as 62)
+        dec     a
+1$:     clr     c
+        rrc     a
+        add     a,#<15000
+        mov     r3,a
+        clr     a
+        addc    a,#>15000               ; (less than B, so the quotient fits 8 bits)
+        mov     r2,a
+        mov     r0,#8
+        lcall   udiv
+        mov     a,r4
+        ret
+; R2:R3:R4 / B, R2 < B: R3:R4 = the quotient after R0 = 16 rounds; R4 = that of R2:R3 / B after 8. About 20 us a round.
+udiv:   mov     a,r4
+        rlc     a
+        mov     r4,a
+        mov     a,r3
+        rlc     a
+        mov     r3,a
+        mov     a,r2
+        rlc     a
+        jc      2$                      ; 256 and more: B goes into it
+        cjne    a,b,1$
+1$:     jc      3$
+2$:     clr     c
+        subb    a,b
+        setb    c
+        sjmp    4$
+3$:     clr     c
+4$:     mov     r2,a
+        djnz    r0,udiv
+        mov     a,r4
+        rlc     a
+        mov     r4,a
+        mov     a,r3
+        rlc     a
+        mov     r3,a
+        ret
+
 ; A = 0-127: the live input's level into the filter (only program 0 reads it)
 inlev_set:
         mov     INLEV,a
@@ -2676,8 +3020,7 @@ inlev_wr:
 
 ; A = 1: FX mode (the VCA held open, the oscillator muted: the input through filter, drive and delay); 0: back to the bass
 fx_set: jz      1$
-        mov     r2,a                    ; program 0 only: the others cannot mute the oscillator
-        mov     a,PROG
+        lcall   is_p0                   ; programs 0 and 5 only: the others cannot mute the oscillator
         jnz     9$
         orl     SEQSP,#0x80
         ljmp    fx_open
@@ -2721,7 +3064,7 @@ w_full: mov     a,#0xFF
         ret
 
 ; ---- the second oscillator (program 0, tb303.asm oscillator 2) ------------------------------------------------------
-o2_defaults:                            ; silent: square, an octave down, in tune, both levels 0; the live input 0
+o2_defaults:                            ; square, an octave down, in tune, on OUT R only; the live input 0
         mov     r0,#O2WAVE
         mov     @r0,#1
         inc     r0
@@ -2730,7 +3073,7 @@ o2_defaults:                            ; silent: square, an octave down, in tun
         mov     @r0,#50                 ; O2FINE: 0 cents
         clr     a
         inc     r0
-        mov     @r0,a                   ; O2LVL
+        mov     @r0,#O2LVL_DEF          ; O2LVL
         inc     r0
         mov     @r0,a                   ; O2MIX
         inc     r0
@@ -2802,7 +3145,7 @@ o2_apply:                               ; all four, and the live input's level
         ljmp    o2_wr_mix
 ; A = which value changed: 0 wave, 1 semitones, 2 cents, 3 level, 4 mix
 o2_one: mov     r2,a
-        mov     a,PROG
+        lcall   is_p0
         jz      1$
         ret
 1$:     mov     a,r2
@@ -3187,7 +3530,13 @@ lfo_poll:
         lcall   lfo_out
         mov     r1,#LFO2
         lcall   lfo_out
-        ljmp    led_poll                ; the lights, on the same 8 ms
+        lcall   led_poll                ; the lights, on the same 8 ms, and the digits when fewer than 8 MIDI bytes wait
+        mov     a,RXHEAD
+        clr     c
+        subb    a,RXTAIL
+        anl     a,#0x38
+        jnz     9$
+        ljmp    show_poll
 9$:     ret
 
 ; r1 = an LFO, r5 = MIDI clocks: add the tick's increment (r3:r4) to its phase
@@ -3235,20 +3584,15 @@ lfo_step:
         mov     r3,a
         djnz    r6,21$
         sjmp    4$
-3$:     mov     a,STEPMS                ; internal: 524288 / STEPMS a tick at k = 0 (LFOSYNC)
-        mov     b,#2
-        mul     ab
-        add     a,#<LFOSYNC
-        mov     dpl,a
-        mov     a,b
-        addc    a,#>LFOSYNC
-        mov     dph,a
-        clr     a
-        movc    a,@a+dptr
-        mov     r3,a
-        mov     a,#1
-        movc    a,@a+dptr
-        mov     r4,a
+3$:     mov     a,STEPMS                ; internal: 524288 / STEPMS a tick at k = 0
+        mov     b,a
+        clr     c
+        rrc     a
+        mov     r4,a                    ; (rounded)
+        mov     r3,#0
+        mov     r2,#8
+        mov     r0,#16
+        lcall   udiv
 4$:     mov     a,r7
         jz      6$
 5$:     clr     c
@@ -3375,8 +3719,14 @@ rt_byte:
         ret
 2$:     cjne    a,#6,9$
         mov     CLKN,#0
-        orl     EV,#EV_STEP
-        mov     r0,#CLKT                ; a 16th of MIDI clock: its length becomes the tempo (STEPMS), when it is 50-250 ms
+        mov     a,SEQF
+        jnb     acc.0,22$               ; stopped: not a step
+        mov     a,EV                    ; the last one is not taken yet (a program load holds up the main loop): count it
+        jnb     acc.0,21$
+        add     a,#0x10
+        mov     EV,a
+21$:    orl     EV,#EV_STEP
+22$:    mov     r0,#CLKT                ; a 16th of MIDI clock: its length becomes the tempo (STEPMS), when it is 50-250 ms
         mov     a,MSCNT                 ; and 2 ms or more from what we have (no jitter in the synced delay)
         jnz     12$
         inc     a                       ; (0 = no start yet)
@@ -3407,6 +3757,7 @@ rt_byte:
         ret
 1$:     cjne    a,#0xFA,3$
         mov     CLKN,#5                 ; the first clock after Start is step 1
+        anl     EV,#0x0F & ~EV_STEP     ; (steps not taken yet are from before)
         orl     SEQSP,#0x0F
         mov     MSCD,#1
         mov     STEPL,#0xFF             ; the ladders dark until then
@@ -3434,6 +3785,14 @@ seq_init:
         mov     LASTMS,MSCNT
         ret
 
+; after a load of program 5: all the milliseconds that passed, and the steps in them. (The count is a byte: a second such load before
+; seq_poll has caught up would be too much for it.)
+seq_sync:
+        lcall   seq_poll
+        mov     a,LASTMS
+        cjne    a,MSCNT,seq_sync
+        ret
+
 ; the main loop: count the milliseconds that passed, then act on the events
 seq_poll:
         mov     a,MSCNT
@@ -3455,26 +3814,38 @@ seq_poll:
         jnz     31$
         mov     MSCD,STEPMS
         orl     EV,#EV_STEP
-        sjmp    seq_poll
+        sjmp    4$                      ; one event at a time: after a hold-up every step is still taken
 31$:    mov     a,STEPMS
         clr     c
         rrc     a
-        cjne    a,MSCD,32$
+        cjne    a,MSCD,seq_poll
         orl     EV,#EV_OFF
-32$:    sjmp    seq_poll
 4$:     mov     a,EV
         jz      10$
         jb      acc.2,7$
         jb      acc.0,6$
         anl     EV,#~EV_OFF             ; half a step
+        anl     UFLAGS,#~UF_HITS
         mov     a,SEQF
         jb      acc.1,10$               ; a slide: the gate stays open
         sjmp    seq_off
-6$:     anl     EV,#~EV_STEP
+6$:     clr     ea
+        mov     a,EV
+        anl     EV,#0x0F & ~EV_STEP
+        swap    a
+        anl     a,#0x0F
+        inc     a                       ; steps missed (MIDI clock): passed over, so that the place in the bar is right
+        add     a,SEQSP
+        anl     a,#0x0F
+        mov     r2,a
+        anl     SEQSP,#0xF0
+        orl     SEQSP,a
+        setb    ea
         mov     a,SEQF
         jb      acc.0,seq_step
-10$:    ret
-7$:     mov     EV,#0                   ; stop
+10$:    ret                             ; (stopped since: only the place, for Continue)
+7$:     anl     EV,#~(EV_STOP | EV_OFF) ; stop. Steps that wait were due before it, or after a new start: next time round
+        anl     UFLAGS,#~UF_HITS
         mov     BEATT,#0
         mov     STEPL,#0xFF
         anl     SEQF,#~SF_SLIDE
@@ -3486,20 +3857,15 @@ seq_off:
 9$:     ret
 8$:     ljmp    gate_off
 
+; the step R2 = SEQSP's
 seq_step:
-        mov     a,SEQSP
-        inc     a
-        anl     a,#0x0F
-        mov     r2,a
         mov     a,r2
-        anl     SEQSP,#0xF0
-        orl     SEQSP,a
         mov     STEPL,a                 ; the ladders
-        mov     a,r2
         anl     a,#0x03
         jnz     2$
         mov     BEATT,#BEAT_T           ; a beat: the light
-2$:     lcall   seq_drums
+2$:     anl     UFLAGS,#~UF_HITS
+        lcall   seq_drums
         mov     r0,#BSEED
         mov     a,@r0
         jz      60$
@@ -3613,7 +3979,11 @@ drum_note:
 ; A = a voice of HITTAB (writes hi lo, count): its hit, then the voice's knobs (HITCC: voice, knob 0-3, slot, table, by rising
 ; voice; 0xFF ends), which the hit's own values would otherwise override
 hit_voice:
-        push    acc
+        mov     b,SEQF
+        jnb     b.3,10$
+        jnb     acc.1,10$
+        add     a,#HITS808 - 2          ; the small kit as an 808: its own closed and open hats
+10$:    push    acc
         clr     c
         subb    a,#HIT_TOM
         jc      6$
@@ -3829,16 +4199,32 @@ snare_side:
 9$:     mov     b,r5
         ljmp    vwr
 
-; A = a pattern step's mask: bit 0 kick, 1 snare, 2 closed hat, 3 open hat
+; A = a pattern step's mask: bit 0 kick, 1 snare, 2 closed hat, 3 open hat, 4 a clap (in the max 606 only)
 drum_hits:
         mov     r5,a
+        lcall   get_kit
+        cjne    a,#KIT_MAX,12$
+        sjmp    13$
+12$:    mov     a,r5
+        clr     acc.4
+        mov     r5,a
+13$:
+        lcall   has_303                 ; for the steps' display: with the 303 on OUT L any drum is OUT R's, else any but the kick
+        jnz     10$
+        mov     a,r5
+        mov     c,acc.0
+        mov     HITL,c
+        anl     a,#0x1E
+        jz      11$
+10$:    setb    HITR
+11$:
         mov     r3,#0
 1$:     mov     a,r5
         clr     c
         rrc     a
         mov     r5,a
         jnc     3$
-        lcall   get_kit                 ; the pattern's four voices in the loaded kit
+        lcall   get_kit                 ; the pattern's voices in the loaded kit
         dec     a
         rl      a
         rl      a
@@ -3861,14 +4247,15 @@ drum_hits:
         pop     0x05
         pop     0x03
 3$:     inc     r3
-        cjne    r3,#4,1$
+        cjne    r3,#5,1$
         ret
 
 ; a CC on the drum channel (D1 = number, D2 = value): the pans (CC_PAN..), max 606's snare level, the knobs that act on the
 ; next hit (KNOBS); else every entry (number, slot, table) of the kit's list (DRUMCC: hi lo a kit; by rising number) writes its slot from its table (64 entries of 3 bytes, indexed by value / 2; value 64 = the fitted setting)
 drum_cc:
-        mov     a,CCMODE
-        jnb     acc.0,9$
+        jnb     LDOPEN,drum_ccs         ; (nothing gets to the DSP, and the pans' bytes are RMAP: all these are reset after it anyway)
+        ret
+drum_ccs:
         mov     a,D1
         clr     c
         subb    a,#CC_PAN
@@ -3920,11 +4307,26 @@ drum_cc:
         mov     a,#1
         movc    a,@a+dptr
         mov     r5,a                    ; slot
-        mov     a,#2
-        movc    a,@a+dptr               ; table number
+        mov     b,SEQF                  ; the small kit as an 808: the table from the 808's list, where the same CCs stand in the same
+        mov     a,#2                    ; order, with one more, 23
+        jnb     b.3,6$
+        mov     a,D1
+        add     a,#256 - 24
+        mov     a,#DRUMCC2 - DRUMCC1 + 2
+        jnc     6$
+        mov     a,#DRUMCC2 - DRUMCC1 + 5
+6$:     movc    a,@a+dptr               ; table number
         mov     r4,a
         mov     a,D2
-        lcall   tab_wr
+        jnb     b.3,7$
+        cjne    a,#128 - KIT8_KK,61$    ; its kick is tuned for one that does not slide: KIT8_KK further on
+61$:    jc      62$
+        mov     a,#127 - KIT8_KK
+62$:    cjne    r5,#SLOT_KK,63$
+        add     a,#KIT8_KK
+        sjmp    7$
+63$:    mov     a,D2
+7$:     lcall   tab_wr
         setb    c                       ; (some numbers have two entries)
 5$:     jnc     9$                      ; the list rises: past it
         inc     dptr
@@ -3935,7 +4337,7 @@ drum_cc:
 
 ; the drum programs: the drum pattern's hits of the step just taken
 seq_drums:
-        mov     a,PROG
+        lcall   is_p0
         jz      9$
         mov     r0,#DSEED
         mov     a,@r0
@@ -3963,7 +4365,9 @@ seq_cc_run:
         anl     SEQF,#~SF_RUN
         orl     EV,#EV_STOP
         ret
-1$:     orl     SEQSP,#0x0F
+1$:     clr     ea                      ; (no clock in between)
+        anl     EV,#0x0F & ~EV_STEP     ; (a step not taken yet is from before)
+        orl     SEQSP,#0x0F
         mov     STEPL,#0xFF
         mov     MSCD,#1
         mov     a,CLKAGE                ; with MIDI clock: step 1 on its next 16th; without: at once
@@ -3973,6 +4377,7 @@ seq_cc_run:
         mov     CLKN,#5
 2$:
         orl     SEQF,#SF_RUN
+        setb    ea
         ret
 seq_cc_tempo:
         mov     a,D2
@@ -4019,38 +4424,27 @@ put_note:
 4$:     lcall   shr32
         djnz    r6,4$
 5$:     mov     b,PN_K
-        lcall   dsp_wr
+        lcall   cwr
         mov     a,PN_G
         jnb     acc.7,7$                ; a new note: INC_CUR <- the increment (no glide), both envelopes <- 0x7FFFFFFF
         mov     b,#K_INCCUR
-        lcall   dsp_wr
-        mov     a,#0xFF
-        mov     W1,a
-        mov     W2,a
-        mov     W3,a
-        mov     W0,#0x7F
+        lcall   cwr
+        lcall   w_full
         mov     b,#K_ENVA
-        lcall   dsp_wr
+        lcall   cwr
         mov     b,#K_ENVF
-        lcall   dsp_wr
-7$:     clr     a
-        mov     W1,a
-        mov     W2,a
-        mov     W3,a
-        mov     W0,a
+        lcall   cwr
+7$:     lcall   w_zero
         mov     a,PN_G
         anl     a,#0x7F
         jz      6$                      ; the gate: velocity << 24 | 0xFFFFFF (127 = 0x7FFFFFFF)
-        mov     a,#0xFF
-        mov     W1,a
-        mov     W2,a
-        mov     W3,a
-        mov     W0,PN_G
-        anl     W0,#0x7F
+        push    acc
+        lcall   w_full
+        pop     W0
 6$:     mov     a,PN_K
         inc     a
         mov     b,a
-        ljmp    dsp_wr
+        ljmp    cwr
 
 ; A = 0 when the loaded program has no 303 voice
 has_303:
@@ -4236,7 +4630,7 @@ do_ping:
         lcall   tx
         mov     a,#VBUILD
         lcall   tx
-        clr     a                       ; flags: none
+        mov     a,#VFLAGS
         lcall   tx
         ljmp    txend
 
@@ -4287,6 +4681,8 @@ do_peek:
         clr     c
         subb    a,#4
         jnc     8$                      ; no such space
+        lcall   no_host
+        jc      8$
         mov     a,ARG0 + 4
         mov     CNT,a
         clr     c
@@ -4314,6 +4710,17 @@ do_peek:
         djnz    IDX,2$
 3$:     ljmp    txend
 
+; C = 1: SPACE is the DSP, and its program does not answer a host read. The read would leave a write of its own stuck, and a poke needs
+; the read-back to free a slot that nothing reads.
+no_host:
+        mov     a,SPACE
+        cjne    a,#3,1$
+        mov     c,RM_HOST
+        cpl     c
+        ret
+1$:     clr     c
+        ret
+
 ; ---- 02 poke sp a0 a1 a2 hi d0..d3 ---------------------------------------------------------------------------------
 do_poke:
         mov     a,CNT
@@ -4336,7 +4743,9 @@ do_poke:
         cjne    a,#4,8$
         mov     a,ADRL
         anl     a,#0x03
-        jz      2$
+        jnz     8$
+        lcall   no_host
+        jnc     2$
 8$:     ljmp    refuse
 ; data bytes (7 bits + their high bit from HIB) -> W0..
 2$:     mov     r0,#ARG0 + 5
@@ -4383,7 +4792,19 @@ do_poke:
         pop     ADRL
         mov     a,SPACE
         jz      7$
-        lcall   ld_settings             ; an EEPROM write may have changed the MIDI settings
+        lcall   ld_settings             ; an EEPROM write may have changed the MIDI settings, a setup
+        lcall   rc_look
+        mov     a,ADRH                  ; ... or program 5 (looked at after a write to 0x100-0x3E7)
+        anl     a,#0x03
+        jz      7$
+        cjne    a,#>EE_SET,62$
+        mov     a,ADRL
+        cjne    a,#<EE_SET,63$
+63$:    jnc     7$
+62$:    lcall   p5_check
+        mov     a,PROG
+        cjne    a,#P_USER,7$
+        mov     LDIX,#LD_DONE           ; the DSP has the one from before: Program Change 5 loads it again
 ; read back, reply with the 7-bit sum
 7$:     lcall   txop
         mov     a,SPACE
@@ -4470,6 +4891,8 @@ do_eeload:
         lcall   ee_stream
         mov     ADRL,dpl
         mov     ADRH,dph
+        setb    ALDONE
+        lcall   own_prog
         lcall   txop
         lcall   txaddr                  ; the EEPROM address after the last word
         ljmp    txend
@@ -4489,7 +4912,7 @@ do_romload:
         inc     r0
         djnz    r7,2$
         anl     SEQSP,#0x8F
-        anl     SEQF,#0x8F
+        anl     SEQF,#0x0F              ; (and the 606 kit)
         mov     STEPMS,#STEP_DEF
         lcall   gate_free
         lcall   rom_default
@@ -4501,6 +4924,7 @@ do_romload:
 do_ldbegin:
         setb    ALDONE                  ; (before the automatic load: it is not wanted any more)
         lcall   load_cmd
+        lcall   rm_start
         mov     LDT,#LD_T
         mov     LDIX,#1
         setb    LDOPEN
@@ -4518,17 +4942,24 @@ do_lddata:
 8$:     ljmp    refuse
 1$:     anl     a,#0x7F
         cjne    a,ARG0,8$
-        mov     r0,#DSP_DAT             ; two words: 7 bits + their high bit from the second argument, as in a poke
-        mov     r1,#ARG0 + 2
-        mov     r7,#6
-2$:     mov     a,ARG0 + 1
+        mov     r1,#ARG0 + 2            ; two words: 7 bits + their high bit from the second argument, as in a poke
+        mov     r7,#2
+2$:     mov     r0,#W0
+3$:     mov     a,ARG0 + 1
         rrc     a
         mov     ARG0 + 1,a
         mov     a,@r1
         mov     acc.7,c
-        movx    @r0,a
+        mov     @r0,a
         inc     r1
-        djnz    r7,2$
+        inc     r0
+        cjne    r0,#W0 + 3,3$
+        lcall   dsp_word
+        mov     a,LDIX
+        dec     a
+        jz      4$                      ; (the first two are ST0 and ST1)
+        lcall   rm_word
+4$:     djnz    r7,2$
         inc     LDIX
         mov     LDT,#LD_T
         lcall   txop
@@ -4544,19 +4975,25 @@ do_ldend:
         cjne    a,#LD_N + 1,8$
         mov     a,#0x6F
         lcall   dsp_cmd
-        clr     LDOPEN
-        mov     LDIX,#LD_DONE
-        mov     PROG,#0                 ; from here on all that is written goes where program 0 has it
-        anl     SEQSP,#0x7F             ; (no FX mode)
-        lcall   gate_free
+        lcall   own_prog
         sjmp    tx_done
 8$:     ljmp    refuse
+
+; the DSP has a program from outside. From here on all that is written goes where program 0 has it, as far as this one reads it (RMAP)
+own_prog:
+        clr     LDOPEN
+        mov     LDIX,#LD_DONE
+        mov     PROG,#0
+        anl     SEQSP,#0x7F             ; (no FX mode)
+        ljmp    gate_free
 
 ; ---- 06 note k n g -------------------------------------------------------------------------------------------------
 do_note:
         mov     a,#3
         lcall   need
         jc      8$
+        mov     a,ARG0                  ; (another slot might be one that nothing reads)
+        cjne    a,#K_INC,8$
         lcall   has_303
         jnz     1$
 8$:     ljmp    refuse
@@ -4672,6 +5109,54 @@ dsp_words:
         djnz    r7,1$
         ret
 
+; the program word W0-W2. Uses A, R0.
+dsp_word:
+        mov     r0,#DSP_DAT
+        mov     a,W0
+        nop
+        movx    @r0,a
+        mov     a,W1
+        nop
+        movx    @r0,a
+        mov     a,W2
+        nop
+        movx    @r0,a
+        ret
+
+; the two set-up words, the same in every program. Uses A, DPTR, R0, R6, R7.
+dsp_setup:
+        mov     dptr,#VOICE1
+        mov     r6,#2
+        mov     r7,#1
+        ljmp    dsp_words
+
+; Whatever is not known to be read by the program to come is written while this one runs: 255 times lacc c(n), so that every write to
+; the slots 0x00-0xFE lands, and an idle. (It has no end for host reads.) Then all of them are set to 0. The coefficients stay when a
+; program is loaded. Uses A, B, DPTR, R0, R6, R7, W0-W3. 27 ms.
+all_reads:
+        lcall   load_cmd
+        lcall   dsp_setup
+        mov     W0,#0x48
+        mov     W1,#0x05
+        mov     W2,#0
+1$:     lcall   dsp_word
+        inc     W2
+        mov     a,W2
+        cjne    a,#0xFF,1$
+        mov     W0,#0xFC
+        mov     W1,#0x40
+        mov     W2,#0
+        lcall   dsp_word
+        mov     a,#0x6F
+        lcall   dsp_cmd
+        lcall   w_zero
+        mov     r7,#0xFF                ; slots 0xFE-0x00
+2$:     mov     b,r7
+        dec     b
+        lcall   dsp_wr
+        djnz    r7,2$
+        ret
+
 ; R7 (0: 256) words of R5 zero bytes each. Uses A, R0, R6.
 dsp_fill:
         mov     r0,#DSP_DAT
@@ -4701,46 +5186,244 @@ dsp_boot:
         lcall   dsp_fill
         mov     a,#0xEF
         lcall   dsp_cmd
+        setb    RM_HOST
         mov     a,#12
         ljmp    delay
 
 ; program load from the EEPROM: DPTR = address, R3:R2 = the number of words (0-16383). Returns DPTR = the address after them.
 ee_stream:
+        lcall   rm_start
         mov     a,#0x66
         lcall   dsp_cmd
-        clr     c                       ; R7:R6 = 3 x words, the bytes
         mov     a,r2
-        rlc     a
-        xch     a,r3
-        mov     r7,a
-        rlc     a
-        xch     a,r3                    ; R3:A = 2 x words
-        add     a,r2
-        mov     r6,a
+        mov     r4,a
         mov     a,r3
-        addc    a,r7
         mov     r7,a
-        orl     a,r6
+        orl     a,r4
         jz      9$
         lcall   ee_seq
-1$:     inc     dptr
-        mov     a,r6
-        jnz     2$
+        mov     r3,#2
+1$:     lcall   ee_word
+        inc     dptr
+        inc     dptr
+        inc     dptr
+        mov     a,r3
+        jz      2$
+        dec     r3                      ; ST0, ST1
+        sjmp    3$
+2$:     lcall   rm_word
+3$:     mov     a,r4
+        jnz     4$
         dec     r7
-2$:     dec     r6
-        mov     a,r6
-        orl     a,r7
-        add     a,#0xFF
-        cpl     c                       ; C = 1 for the last byte: not acknowledged
-        lcall   i2c_rd
-        mov     r0,#DSP_DAT
-        movx    @r0,a
-        mov     a,r6
+4$:     dec     r4
+        mov     a,r4
         orl     a,r7
         jnz     1$
-        lcall   i2c_stop
+        lcall   ee_end
 9$:     mov     a,#0x6F
         ljmp    dsp_cmd
+
+; an EEPROM read is over: one more byte, not acknowledged
+ee_end: setb    c
+        lcall   i2c_rd
+        ljmp    i2c_stop
+
+; the next three bytes: a program word, into W0-W2 and the DSP. Uses A, B, R0, R1, R2 (p5_byte), R5.
+ee_word:
+        mov     r0,#W0
+1$:     lcall   p5_byte
+        mov     @r0,a
+        inc     r0
+        cjne    r0,#W0 + 3,1$
+        ljmp    dsp_word
+
+; ---- program 5 (EE_P5) ----------------------------------------------------------------------------------------------------------
+; the next byte, into both sums (r1 += A, r2 += r1). Uses B, R5.
+p5_byte:
+        clr     c
+        lcall   i2c_rd
+        mov     b,a
+        add     a,r1
+        mov     r1,a
+        add     a,r2
+        mov     r2,a
+        mov     a,b
+        ret
+; its head read: r7 = instructions, r4 = coefficients, r0:r6 = the bytes that follow, and the read goes on (C = 0); or C = 1: there
+; is none, P5OK = 0
+p5_open:
+        mov     dptr,#EE_P5
+        lcall   ee_seq
+        clr     a
+        mov     r1,a
+        mov     r2,a
+        lcall   p5_byte
+        xrl     a,#0x50                 ; 'P'
+        mov     r3,a                    ; 0 as long as all is well
+        lcall   p5_byte
+        xrl     a,#0x35                 ; '5'
+        orl     a,r3
+        mov     r3,a
+        lcall   p5_byte
+        xrl     a,#P5_VER
+        orl     a,r3
+        mov     r3,a
+        lcall   p5_byte
+        mov     r7,a
+        jz      8$
+        lcall   p5_byte
+        mov     r4,a
+        mov     r6,#9                   ; not looked at
+1$:     lcall   p5_byte
+        djnz    r6,1$
+        mov     a,r7
+        mov     b,#3
+        mul     ab
+        mov     r6,a
+        mov     r0,b
+        mov     a,r4
+        mov     b,#5
+        mul     ab
+        add     a,r6
+        mov     r6,a
+        mov     a,b
+        addc    a,r0
+        mov     r0,a
+        clr     c
+        mov     a,#<P5_MAX
+        subb    a,r6
+        mov     a,#>P5_MAX
+        subb    a,r0
+        jc      8$
+        mov     a,r3
+        jz      9$                      ; (C = 0)
+8$:     clr     P5OK
+        lcall   ee_end
+        setb    c
+9$:     ret
+; the two sums: P5OK = 1 and C = 0 when they are right
+p5_end: clr     c
+        lcall   i2c_rd
+        xrl     a,r1
+        mov     r1,a
+        setb    c
+        lcall   i2c_rd
+        lcall   i2c_stop
+        xrl     a,r2
+        orl     a,r1
+p5_verd:                                ; A = 0: they are
+        clr     P5OK
+        add     a,#0xFF
+        jc      9$
+        setb    P5OK
+9$:     ret
+
+; P5OK <- is there a good one. 4 ms without one, 0.14 s for the largest.
+p5_check:
+        lcall   p5_open
+        jc      9$
+        mov     a,r6
+        jz      1$
+        inc     r0
+1$:     lcall   p5_byte
+        djnz    r6,1$
+        djnz    r0,1$
+        sjmp    p5_end
+9$:     ret
+
+; from the EEPROM straight into the DSP: 0 to every coefficient and the stored ones, while a program runs that reads every slot (the
+; stored one may not); then the instructions. Nothing else runs meanwhile but the interrupts. C = 1: it was not good, and the DSP may
+; have part of it.
+P5_CODE = EE_P5 + 14
+p5_load:
+        lcall   p5_open
+        jnc     9$
+        ret
+9$:     setb    ALDONE
+        lcall   ee_end
+        push    0x01                    ; the sums over the head
+        push    0x02
+        mov     a,r7
+        mov     r3,a                    ; the instructions
+        lcall   all_reads
+        mov     a,r3
+        mov     b,#3
+        mul     ab
+        add     a,#<P5_CODE
+        mov     dpl,a
+        mov     a,b
+        addc    a,#>P5_CODE
+        mov     dph,a
+        lcall   ee_seq
+        clr     a
+        mov     r1,a
+        mov     r2,a
+        mov     a,r4
+        mov     r7,a
+        jz      3$
+1$:     lcall   p5_byte
+        mov     r6,a                    ; the slot
+        mov     r0,#W0
+2$:     lcall   p5_byte
+        mov     @r0,a
+        inc     r0
+        cjne    r0,#W0 + 4,2$
+        mov     a,r6
+        mov     b,a
+        inc     a
+        jz      21$                     ; (0xFF: the host read's own, which nothing reads now)
+        lcall   dsp_wr                  ; (changes R6)
+21$:    djnz    r7,1$
+3$:     clr     c                       ; the stored sums less those of the coefficients: what the rest must come to
+        lcall   i2c_rd
+        clr     c
+        subb    a,r1
+        mov     r6,a
+        setb    c
+        lcall   i2c_rd
+        lcall   i2c_stop
+        clr     c
+        subb    a,r2
+        pop     0x02
+        pop     0x01
+        push    acc
+        push    0x06
+        lcall   load_cmd                ; the instructions
+        lcall   rm_start
+        lcall   dsp_setup
+        mov     dptr,#P5_CODE
+        lcall   ee_seq
+        mov     a,r3
+        mov     r7,a
+4$:     lcall   ee_word
+        lcall   rm_word
+        djnz    r7,4$
+        lcall   ee_end
+        mov     a,r3                    ; zero words up to 256
+        cpl     a
+        inc     a
+        mov     r7,a
+        mov     r5,#3
+        lcall   dsp_fill
+        mov     a,#0x6F
+        lcall   dsp_cmd
+        anl     SEQSP,#0x7F             ; no FX mode
+        mov     r0,#DSTEP               ; a delay tied to the tempo: c(48) is left alone until the tempo changes
+        mov     @r0,STEPMS
+        pop     acc                     ; s1 as it is; s2 has s1 once more for each of the 5 m bytes after it
+        xrl     a,r1
+        mov     r0,a
+        mov     a,r4
+        mov     b,#5
+        mul     ab
+        mov     b,r1
+        mul     ab
+        add     a,r2
+        mov     r2,a
+        pop     acc
+        xrl     a,r2
+        orl     a,r0
+        ljmp    p5_verd
 
 ; =====================================================================================================================
 ; EEPROM, 24C08. The I2C routines use A, C and R5 only. SCL is high for 8 us and low for
@@ -4751,10 +5434,7 @@ ee_stream:
 ee_rd:  lcall   ee_seq
         setb    c                       ; one byte: no ack
         lcall   i2c_rd
-        push    acc
-        lcall   i2c_stop
-        pop     acc
-        ret
+        ljmp    i2c_stop                ; (keeps A)
 
 ; byte at DPTR <- A. The write goes on for 5-6 ticks after the return: DELAY runs, and ee_adr waits for it.
 ee_wr:  push    acc

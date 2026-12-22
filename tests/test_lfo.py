@@ -2,7 +2,8 @@
 import pytest
 
 import build_fw303
-from test_fw303 import boot, built, image, writes  # noqa: F401
+import mon
+from test_fw303 import ask, boot, built, image, writes  # noqa: F401
 
 CUTOFF, KICK_DECAY = 0x20, 0x18 + 0x40                      # the cutoff's raw slot (the value << 24)
 SHAPE, RATE, DEPTH, TARGET = 106, 107, 108, 109
@@ -168,6 +169,23 @@ def test_drum_decay_in_program_1(b):
     assert {v for _, v in trace(b, KICK_DECAY, 800)[2:]} == {law[(90 - 30) // 2], law[(90 + 29) // 2]}
     cc(b, DEPTH, 0)
     assert trace(b, KICK_DECAY, 200) == []
+
+
+@pytest.mark.parametrize('program,t,slot', [(1, 7, KICK_DECAY), (3, 7, KICK_DECAY), (1, 0, 0x14)])
+def test_an_lfo_runs_with_the_reception_of_ccs_switched_off(b, program, t, slot):
+    """EEPROM 0x3EB bit 0 is about MIDI only: a drum decay moves as a target of the 303 does, and a CC that is not received does not move
+    its base."""
+    b.midi_in(bytes([0xC0, program]))
+    b.run_ms(300)
+    cc(b, SHAPE, shape(3))
+    cc(b, RATE, 80)
+    cc(b, TARGET, target(t))
+    cc(b, DEPTH, 30)
+    on = {v for _, v in trace(b, slot, 800)}
+    ask(b, mon.poke(mon.EEPROM, 0x3EB, bytes([2])))
+    cc(b, 22, 90, channel=9)                                            # not received
+    cc(b, 70, 100)
+    assert {v for _, v in trace(b, slot, 800)} == on and len(on) == 2
 
 
 def test_drum_decay_lfo_does_not_break_a_message(b):

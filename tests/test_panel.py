@@ -178,11 +178,11 @@ def saved(b, slot):
     return list(s[1:-1]) if s == build_fw303.slot_bytes(list(s[1:-1])) else None
 
 
-def test_store_from_a_dark_display_only_shows_the_page(b):
+def test_store_from_another_page_only_shows_slot_0(b):
     press(b, 'STORE')
     turn(b, 2)
+    press(b, 'EQ LO', 9000)
     before = bytes(b.ee.mem)
-    b.run_ms(9000)                                          # the display has gone back to idle
     press(b, 'STORE', 400)
     assert bytes(b.ee.mem) == before
     press(b, 'STORE', 400)                                  # slot 0: what the page starts with

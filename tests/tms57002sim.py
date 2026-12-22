@@ -6,7 +6,7 @@ tmsinstr.lst (BSD-3-Clause, Olivier Galibert; see THIRD_PARTY.md) for the instru
 What it does not model, so what a program that runs here does not prove:
 - ST1 is fixed at MOVM (0x20): any other value is refused. The AOV / MOV flags and the rounding modes are left out;
 - the host port: `poke` changes a coefficient at once, whether the program reads the slot or not. On the chip a write to a
-  slot that the program does not read is held, and the next write is stored with its data;
+  slot that the program does not read stays stuck, and the next write is stored with its data (emu51.py models that);
 - `bioz` does nothing, as in MAME. On the chip it branches: it must name the program's `idle` (test_programs.py checks);
 - the delay memory answers after 2 instructions. The chip needs about 14 between a wre, the rde and the srbd.
 An instruction that is not implemented raises NotImplementedError.

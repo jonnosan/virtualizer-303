@@ -16,6 +16,7 @@ For a Behringer DSP1000P with firmware 3.03. To fit the firmware, see [INSTALL.m
 - [LFOs](#lfos)
 - [The sequencer](#the-sequencer)
 - [Setups](#setups)
+- [A program of your own](#a-program-of-your-own)
 - [The web editor](#the-web-editor)
 - [MIDI](#midi)
 - [CC list: the 303's channel](#cc-list-the-303s-channel)
@@ -37,8 +38,8 @@ sequencer and stores setups. The original effects and presets are not in this fi
 
 1. Connect OUT L and OUT R to a mixer, and MIDI IN to a keyboard or sequencer. Switch on. The display shows ` 3.`, ` 03`,
    then ` --`.
-2. Play low notes (around 28-52) on the 303's MIDI channel. The display shows the note number while a key is down. No
-   reaction? Set the channel: press ENGINE L, press EDIT B until `Ch` shows, turn the wheel.
+2. Play low notes (around 28-52) on the 303's MIDI channel. No sound? The display does not show notes, so check the channel
+   first: press ENGINE L, press EDIT B until `Ch` shows, turn the wheel.
 3. Press EQ LO and turn the wheel: the filter cutoff. EQ HI: the resonance.
 4. Play some notes harder (velocity 100 or more): those are accents. Overlap two notes: that is a slide.
 5. Press IN/OUT: the sequencer starts (`Go`). Press EFFECT for a random bass line, as often as you like. Hold a key on
@@ -68,16 +69,18 @@ Choose one by Program Change on the 303's channel, or on page `Pr`.
 
 | Number from 0 (panel) | Number from 1 | OUT L | OUT R |
 |---|---|---|---|
-| 0 | 1 | the full 303: saw or square, drive, delay, live input, FX mode | the second oscillator, silent until its level is raised |
-| 1 | 2 | 303 voice, saw only | 606 kit, mono |
+| 0 | 1 | the full 303: saw or square, drive, delay, live input, FX mode | the second oscillator, a square an octave lower |
+| 1 | 2 | 303 voice, saw only | [606 or 808 kit](#606-or-808-in-programs-1-and-3), mono |
 | 2 | 3 | 808 kit, left side | 808 kit, right side |
-| 3 | 4 | 303 voice, square only | 606 kit, mono |
-| 4 | 5 | max 606 kit (seven voices, compressor, drive), left side | the same, right side |
+| 3 | 4 | 303 voice, square only | 606 or 808 kit, mono |
+| 4 | 5 | max 606 kit (eight voices, drive), left side | the same, right side |
+| 5 | 6 | [a program of your own](#a-program-of-your-own), if one is stored | |
 
-- Program Changes 5 to 127 (6 to 128) are ignored, and so is a change to the program that is already running.
-- A change takes about 20 ms, with a click and a short gap. The sequencer runs on.
-- The 303's sound settings are kept through a change. Drum controls and pans go back to their defaults, and the live
-  input and FX mode are switched off.
+- Program Changes 6 to 127 (7 to 128) are ignored. So is 5 when no program is stored, and a change to the program that is
+  already running.
+- A change takes about 20 ms, to program 5 up to 0.19 s, with a click and a short gap. The sequencer runs on.
+- The 303's sound settings and the choice of kit are kept through a change. Drum controls and pans go back to their defaults, and
+  the live input and FX mode are switched off.
 - The 303 voice in programs 1 and 3 has the same filter, envelopes, slide and drive as program 0. It has no delay,
   waveform switch, live input or second oscillator, and an accent there does not shorten the filter decay.
 
@@ -116,16 +119,16 @@ when the key has been down for about 50 ms. Two keys together have no function o
 | Display | Means |
 |---|---|
 | ` 3.` then ` 03` | power-on: firmware 3.03 |
-| ` --` | idle |
-| a number while a key is held or the sequencer plays | the note, 0-127 |
+| ` --` | ready; no key and no wheel step yet |
 | two letters | a page's label, for 0.8 s; then its value |
-| a number after a label, or while you turn the wheel | the page's value. It goes 2 s after the last step |
+| a number | the page's value. It stays |
 | a number with the **left** digit's point lit | the number of a random pattern |
 | the **right** digit's point flashing | the beat, while the sequencer runs |
 | `P0` to `P7` | setup slot 0-7, which holds a setup |
 | `-0` to `-7` | setup slot 0-7, empty |
+| one segment going round | the sequencer's steps: see below |
 
-Messages stay for one second:
+Messages stay for one second, then the page's value comes back:
 
 | Message | Means |
 |---|---|
@@ -135,15 +138,31 @@ Messages stay for one second:
 | `Ld` | setup loaded |
 | `no` | nothing done: the key has no use in this program, the slot is empty, or a save failed |
 
-If a value changes by MIDI while its page is on show, the display follows.
+The display follows when MIDI changes the value on show. It does not show notes.
+
+**The steps.** While the sequencer runs and nobody has touched a key or the wheel for about 10 s, the two digits show the 16
+steps. One outer segment is lit. It goes clockwise round both digits, one place a step and twice round in a bar; step 1 is at
+the top left. The digits' middle bars show the notes, the left one for OUT L, the right one for OUT R:
+
+| Program | Left bar | Right bar |
+|---|---|---|
+| 0 | the 303 | the same, if the second oscillator's level is above 0 |
+| 1, 3 | the 303 | any drum |
+| 2, 4 | the kick | any other drum (the real pans are not looked at) |
+| 5 | the voice | the same |
+
+A bar lights for half a step, and right through a note that slides. Any key does its work and brings the page back; so
+does stopping the sequencer. The first wheel movement only brings the page back.
 
 ### Wheel
 
 - Clockwise raises the value, one at a time. Steps less than about 0.12 s apart count four times.
-- When the display is idle, the first movement only shows the page and its value and changes nothing. After about 0.3 s
-  the wheel works as usual.
-- The program page is stricter, because a turn there switches the program. When the wheel woke it, or when it appeared
-  by itself, it ignores the wheel until that has rested for half a second.
+- The wheel acts at once on the value on show, however long it has been there.
+- From ` --`, the steps, or a message that a key brought up from one of these, the first movement only shows the page and its
+  value and changes nothing. After about 0.3 s the wheel works as usual.
+- The program page is stricter, because a turn there switches the program. When the wheel brought it back so, or when it
+  appeared by itself (after a program change, after such a message, or when the steps end), it shows its label and ignores the
+  wheel until that has rested for half a second.
 - Keys always act at once.
 
 ### Level ladders
@@ -153,7 +172,7 @@ left ladder, 9-16 up the right one. They are dark when it is stopped, and after 
 
 ## The pages
 
-In the order EDIT B goes through them. The default is the value with no setup in slot 0.
+In the order EDIT B goes through them. The default is the value with no setup in slot 0. Program 5 has the pages of program 0.
 
 | Label | Setting | Range | Default | Programs | By MIDI |
 |---|---|---|---|---|---|
@@ -172,11 +191,12 @@ In the order EDIT B goes through them. The default is the value with no setup in
 | `SU` | second oscillator: 0 saw, 1 square | 0-1 | 1 | 0 | CC 89 |
 | `SE` | second oscillator: semitones | -24 to 24 | -12 | 0 | CC 90 |
 | `Sd` | second oscillator: detune in cents | -50 to 50 | 0 | 0 | CC 94 |
-| `So` | second oscillator: level on OUT R | 0-127 | 0 | 0 | CC 92 |
+| `So` | second oscillator: level on OUT R | 0-127 | 26 | 0 | CC 92 |
 | `SF` | second oscillator: level into the filter | 0-127 | 0 | 0 | CC 95 |
-| `Pr` | program | 0-4 | 0 | all | Program Change |
+| `Pr` | program | 0-4; 0-5 when a program of your own is stored | 0 | all | Program Change |
 | `bP` | bass pattern | 0-7 | 0 | 0 1 3 | CC 102 |
 | `dP` | drum pattern | 0-7 | 0 | 1 2 3 4 | CC 103 |
+| `bo` | drum box of programs 1 and 3: 0 = 606, 1 = 808 | 0-1 | 0 | 1 3 | CC 119 |
 | `dS` | delay tied to the tempo, 0 = free | 0-8 | 0 | 0 | CC 114 |
 | `tE` | tempo in BPM | 60-199 | 125 | all | CC 105 |
 | `rc` | setup slot | 0-7 | 0 | all | CC 117, 118 |
@@ -189,7 +209,7 @@ In the order EDIT B goes through them. The default is the value with no setup in
   back to the built-in patterns.
 - `Ch` and `dC` are stored by themselves one second after the last step, or when you leave the page. They stay through
   power-off.
-- `rc` stays on show for 8 s instead of 2.
+- `rc` stays on show like any page, and **STORE then saves to that slot at once**. Go to another page when you have finished.
 - If a program change takes the page on show away, the display goes to `Pr`.
 - These settings have a CC but no page: amplitude decay (79), accent level (80), output level (82), accent discharge and
   charge (84, 85), the LFOs (106-113), and all drum controls and pans.
@@ -233,18 +253,19 @@ sound louder: lower the output level as you raise it.
 
 ## Second oscillator
 
-Program 0 only. It follows the 303's pitch and slide at a fixed interval.
+Program 0 only. It follows the 303's pitch and slide at a fixed interval. With the default settings it is a square an octave
+below, on OUT R only, about as loud as the 303 on OUT L (within 2 dB).
 
 | To | Use |
 |---|---|
-| hear it by itself on OUT R | `So`, CC 92 |
+| set its level on OUT R, by itself | `So`, CC 92; 0 silences it |
 | mix it into the 303's filter, so that it comes out of OUT L | `SF`, CC 95. Equal to `LE` it is as loud as the first oscillator |
 | set the interval | `SE`, CC 90: -24 to +24 semitones |
 | detune it | `Sd`, CC 94: -50 to +50 cents |
 | choose saw or square | `SU`, CC 89 |
 
 On OUT R it follows the 303's amplitude envelope and accent level but skips the filter, the drive, the delay and the
-output level. At full level it is about 15 dB louder than the 303's default sound, so raise it carefully.
+output level. At full level it is about 14 dB louder than the 303's default sound, so raise it carefully.
 
 ## Delay
 
@@ -290,14 +311,14 @@ Drums play on the drum channel (`dC`, 10 unless you change it) in programs 1 to 
 
 ### Notes
 
-A dash means that the kit does not have that voice.
+A dash means that the kit does not have that voice. In programs 1 and 3 the notes are the same [with the 808 kit](#606-or-808-in-programs-1-and-3).
 
 | Note | Name | 606 (programs 1, 3) | 808 (program 2) | Max 606 (program 4) |
 |---|---|---|---|---|
 | 36 | C2 | kick | kick | kick |
 | 37 | C#2 | - | rim shot | - |
 | 38 | D2 | snare | snare | snare |
-| 39 | D#2 | - | clap | - |
+| 39 | D#2 | - | clap | clap |
 | 41 | F2 | - | low tom | low tom |
 | 42 | F#2 | closed hat | closed hat | closed hat |
 | 43 | G2 | - | - | low tom |
@@ -309,11 +330,21 @@ A dash means that the kit does not have that voice.
 | 56 | G#3 | - | cowbell | - |
 | 75 | D#5 | - | claves | - |
 
-- **Velocity** has no effect in the 606 and 808 kits. In the max 606, 112 and up plays an accented hit and anything lower
+- **Velocity** has no effect in the 606 kit and in both 808 kits. In the max 606, 112 and up plays an accented hit and anything lower
   a normal one.
 - A closed hat cuts an open hat off.
 - The 808's toms, claves and rim shot are one voice: each new hit cuts the one before.
 - Note-offs are ignored.
+
+### 606 or 808 in programs 1 and 3
+
+Page `bo`, or CC 119 on the 303's channel (0-63 the 606, 64-127 the 808), chooses the sound of the four drums beside the 303.
+
+- The 808 here is a small one: kick, snare, closed and open hat, mono. Its hats are 5 to 12 dB softer than the 606's, like those of
+  the full 808 in program 2; CC 28 raises them. Its kick is longer than the 606's and has a steady pitch where the full 808's slides.
+- Change it whenever you like, also while the sequencer plays. The drum controls then go back to 64.
+- The choice is kept through program changes and stored in setups. In programs 0, 2 and 4 it changes nothing. Setups saved by earlier builds have the
+  606.
 
 ### Drum controls
 
@@ -325,17 +356,17 @@ Control changes on the drum channel. **64 is the original setting** of every one
 | Tune | an octave down | as designed | almost an octave up |
 | Decay | a quarter as long | as designed | almost four times as long |
 
-Snare noise, kick pitch drop, compression and drive work like a level. The controls move in steps of two: 64 and 65 are
+Snare noise, kick pitch drop and drive work like a level. The controls move in steps of two: 64 and 65 are
 the same.
 
-**606, programs 1 and 3**
+**606 or 808, programs 1 and 3**
 
 | Voice | Level | Tune | Decay | Other |
 |---|---|---|---|---|
 | Kick | 20 | 21 | 22 | |
-| Snare | 24 | 25 | 26 | 27 noise, downwards only |
+| Snare | 24 | 25 | 26 | 27 noise; downwards only in the 606 |
 | Closed hat | 28, both hats | | 29 | |
-| Open hat | 30 | | 31 | |
+| Open hat | 30; downwards only in the 808 | | 31 | |
 
 **808, program 2**
 
@@ -360,10 +391,11 @@ the same.
 | Low tom | 46 | 47 | 48 | |
 | High tom | 49 | 50 | 51 | |
 | Cymbal | 55 | | 56 | |
-| Whole kit | | | | 57 compression, 58 drive, 59 compressor release |
+| Clap | 57 | | 59, the tail | |
+| Whole kit | | | | 58 drive |
 
 CC 30 and CC 52-54 take effect at the next hit, the others at once. Drum controls and pans are not stored in setups, and
-every program change resets them. The one exception is a drum decay that an LFO moves, which setups keep: see [LFOs](#lfos).
+every program change resets them, as does a change of kit in programs 1 and 3. The one exception is a drum decay that an LFO moves, which setups keep: see [LFOs](#lfos).
 
 ### Pans
 
@@ -379,7 +411,7 @@ full level; towards one side the other fades to silence. The defaults are the ki
 | 74 | high tom | 40 | yes | yes |
 | 75 | both hats | 24 | yes | yes |
 | 76 | cymbal | 96 | - | yes |
-| 77 | clap | 76 | yes | - |
+| 77 | clap | 76 | yes | yes |
 | 78 | cowbell | 88 | yes | - |
 | 79 | claves | 36 | yes | - |
 | 80 | rim shot | 48 | yes | - |
@@ -481,15 +513,15 @@ drum programs 2 and 4 the bass is silent.
 
 ### Drum patterns
 
-K = kick, S = snare, c = closed hat, o = open hat, `-` = nothing. In the max 606 the hits on steps 1, 5, 9 and 13 are
+K = kick, S = snare, c = closed hat, o = open hat, P = clap, which only the max 606 plays, `-` = nothing. In the max 606 the hits on steps 1, 5, 9 and 13 are
 accented.
 
 | Pattern | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | 0 | Kc | - | c | - | KSc | - | co | - | Kc | - | c | - | KSc | - | co | - |
-| 1 | Kc | c | o | c | KSc | c | o | c | Kc | c | o | c | KSc | c | o | c |
+| 1 | Kc | c | o | c | KScP | c | o | c | Kc | c | o | c | KScP | c | o | c |
 | 2 | Kc | - | c | - | Sc | - | Kc | - | Kc | - | c | - | Sc | - | c | - |
-| 3 | K | - | c | - | K | - | c | - | K | - | c | - | K | - | c | - |
+| 3 | K | - | c | - | KP | - | c | - | K | - | c | - | KP | - | c | - |
 | 4 | Kc | - | c | c | Sc | - | c | c | c | - | Kc | c | Sc | - | c | Sc |
 | 5 | Kc | c | c | Kc | Sc | c | Kc | c | c | c | Kc | c | Sc | Kc | o | c |
 | 6 | Kc | - | Kc | - | Sc | - | c | - | c | - | Kc | K | Sc | - | c | - |
@@ -526,7 +558,7 @@ There are eight, 0 to 7, and they stay through power-off. **Slot 0 is the power-
 
 | Stored | Not stored |
 |---|---|
-| the program | the MIDI channels (stored by themselves) |
+| the program, and the kit of programs 1 and 3 | the MIDI channels (stored by themselves) |
 | all 303 settings (CC 70-86) | drum controls and pans, except a drum decay that an LFO moves |
 | the second oscillator and the live input level | FX mode |
 | delay sync, tempo | whether the sequencer runs |
@@ -541,16 +573,122 @@ There are eight, 0 to 7, and they stay through power-off. **Slot 0 is the power-
 | save or load by MIDI | CC 117 saves, CC 118 loads; the value is the slot |
 | start with the default sound in spite of slot 0 | hold any key while switching on. That press does nothing else. Save to slot 0 afterwards to replace what is there |
 
-- STORE and ENGINE R save and load only while a slot number is on show. If it has gone (after 8 s), STORE shows slot 0
-  again.
+- STORE and ENGINE R save and load only while a slot number is on show, and then however long it has been there. From another
+  page, a message or the steps, STORE shows slot 0 first.
 - A save overwrites the slot without asking. There is no way to clear a slot from the panel.
 - The sequencer runs on through a save, and through a load of a setup with the same program. If the program differs, there
   is the short gap of a program change.
-- Loading a setup with the same program leaves the drum controls and pans as they are. Another program sets them to their
-  defaults.
+- Loading a setup with the same program leaves the drum controls and pans as they are. Another program, or the other kit in
+  programs 1 and 3, sets them to their defaults.
+- A setup may name program 5. It then brings that program back **as it is stored**: the panel's values are kept in the setup and
+  shown, but not sent to the program. If no good program is stored any more, program 0 is loaded instead, with the setup's values.
 - Each slot is checked when it is loaded. One that is damaged, or was cut short by a power loss, counts as empty.
 - The setups use memory where the original firmware keeps its presets: see
   [INSTALL.md](INSTALL.md#1-back-up-the-unit).
+
+## A program of your own
+
+The unit can hold one more DSP program, which a computer sends to it over MIDI. It is then program 5: Program Change 5
+(counted from 0), page `Pr`, and setups can name it. Without one, `Pr` ends at 4 and Program Change 5 is ignored. Tested in
+the emulator only, not yet on a real unit.
+
+- It comes as it was stored: the firmware does not send the panel's values to it. Until you turn a page's wheel or send a CC,
+  the panel shows the values from before.
+- From then on notes, slides, accents, control changes, pages, LFOs and the sequencer's bass write what they write in program
+  0, as far as the program reads it. What each does is up to the program. The drum channel does nothing.
+- **What it does not read is not written.** On the chip a write to a coefficient that the program never reads gets stuck and spoils the
+  next one. So the unit looks through the instructions when it loads the program and leaves such writes out. It counts `c(xx)`, and `c*`
+  after an `lcak`, up to the first branch. A coefficient read only behind a branch, or through a pointer set in another way, counts as
+  not read: its control then does nothing. So does `c*` in or after an `rptk`, until the next `lcak`: write repeated reads out one by one,
+  or add an `lacc c(xx)` for each slot.
+- A delay tied to the tempo (`dS`) writes the delay time when the tempo changes. Set `dS` to 0 if the program uses that
+  coefficient for something else.
+- A tweaked sound is not stored back. To change what is stored, send the program again.
+- **Switching to it takes up to 0.19 s**, longer than to the others, because the unit's memory is slow. MIDI that arrives
+  meanwhile waits, up to 63 bytes, and is played after it; if more comes, [some is lost](#known-limits). A running sequencer keeps its place in the
+  bar with MIDI clock, but one or two steps are not heard; on the internal tempo
+  the steps due meanwhile follow right after it.
+- **It is stored over preset data of the original firmware**: [back that up first](INSTALL.md#1-back-up-the-unit).
+- A wrong DSP program can make loud noise. Turn your monitors down.
+
+### How it is stored
+
+In the EEPROM from 0x180 to at most 0x3E7, 616 bytes. The bytes at 0x3E8 and after it are settings: never write past 0x3E7.
+
+| Byte | Content |
+|---|---|
+| 0, 1 | `50 35` ("P5") |
+| 2 | `01`, the format's version |
+| 3 | n, the number of instructions, 1-200 |
+| 4 | m, the number of coefficients, 0-119 |
+| 5 | `00` |
+| 6-13 | a name, 8 ASCII characters filled up with spaces. The unit does not use it |
+| 14 on | n x 3 bytes: the instructions, high byte first |
+| then | m x 5 bytes: the slot (00-FE), then its 32-bit value, high byte first |
+| last two | s1 and s2, the check sums |
+
+- 3n + 5m is at most 600.
+- The two set-up words ST0 and ST1 are **not** stored. The unit sends the usual ones, `0288A2` and `000020`, and fills the
+  instructions up to 256 with zero words.
+- Every slot from 00 to FE that is not listed is set to 0, so leave out those that are 0.
+- **The sums** go over all bytes before them. Start with s1 = s2 = 0; for each byte s1 = (s1 + byte) mod 256, then
+  s2 = (s2 + s1) mod 256.
+- How to write a program, and how it must end, is in [SOURCE.md](SOURCE.md#writing-for-the-tms57002). Without that ending it still plays,
+  but ops 01 and 02 of the SysEx monitor refuse to read or write its coefficients.
+
+At power-on, after every poke to this region, and once more while it loads, the unit checks "P5", the version, the numbers n and m
+with their limit, and the two sums. A program that fails counts as none. It does not check the rest: byte 5, the name, the slot
+numbers and the instructions are the sender's to get right. (Slot FF is the one op 01 uses to read coefficients. A value stored for
+it is not used.)
+
+### Sending it
+
+With op 02 of the [SysEx monitor](#sysex-monitor), space 2, up to 4 bytes a message. Wait for each answer.
+
+1. Write `00` to 0x180. From here on no program is stored.
+2. Write the bytes from 0x184 to the end.
+3. Write the first four bytes. The answer to this one can take 0.25 s, because the unit checks the whole program.
+4. Program Change 5. (If program 5 was running, it goes on with the old one until then.)
+
+If the transfer breaks off, there is no program 5 until you send it again. Writing `00` to 0x180 removes one. To read what
+is stored, use op 01. `tests/user_program.py` makes the bytes and the messages, and is short enough to copy into a web page.
+
+### A worked example
+
+A plain saw: 17 instructions, one coefficient, 72 bytes. The program adds the note's increment `c(10)` to a phase `c(12)`,
+multiplies by the velocity `c(11)` and by the output level `c(2C)` (CC 82), and sends that to both outputs.
+
+| Address | Bytes | What |
+|---|---|---|
+| 0x180 | `50 35 01 11 01 00` | "P5", version 1, 17 instructions, 1 coefficient, 0 |
+| 0x186 | `53 41 57 20 20 20 20 20` | the name "SAW" |
+| 0x18E | `01 E0 00` | `raom` |
+| 0x191 | `48 05 12` | `lacc c(12)` |
+| 0x194 | `10 05 10` | `add c(10),a` |
+| 0x197 | `00 0D 12` | `sacc c(12)` |
+| 0x19A | `88 05 11` | `mpy c(11),a` |
+| 0x19D | `00 00 00` | `nop` |
+| 0x1A0 | `18 05 16` | `add c(16),m` |
+| 0x1A3 | `88 05 2C` | `mpy c(2c),a` |
+| 0x1A6 | `00 00 00` | `nop` |
+| 0x1A9 | `00 00 00` | `nop` |
+| 0x1AC | `01 00 00` | `domh so0_l` |
+| 0x1AF | `01 08 00` | `domh so0_r` |
+| 0x1B2 | `FF 80 10` | `bioz 10` |
+| 0x1B5 | `48 05 FF` | `lacc c(ff)` |
+| 0x1B8 | `00 40 00` | `lcaa` |
+| 0x1BB | `01 88 00` | `lpc c*` |
+| 0x1BE | `FC 40 00` | `idle` |
+| 0x1C1 | `2C 40 00 00 00` | slot 2C = 0x40000000, a half |
+| 0x1C6 | `87 1F` | s1, s2 |
+
+| Message | Does |
+|---|---|
+| `F0 00 20 32 7F 07 48 02 02 00 03 00 00 00 F7` | step 1: `00` to 0x180 |
+| `F0 00 20 32 7F 07 48 02 02 04 03 00 00 01 00 53 41 F7` | step 2, the first poke: `01 00 53 41` to 0x184 |
+| `F0 00 20 32 7F 07 48 02 02 00 03 00 00 50 35 01 11 F7` | step 3: `50 35 01 11` to 0x180 |
+
+Between the last two come the other pokes, 4 bytes at a time.
 
 ## The web editor
 
@@ -593,7 +731,7 @@ volume, pan (CC 10), expression, sustain pedal, All Sound Off (120), Reset All C
 
 ## CC list: the 303's channel
 
-Settings are remembered even in programs that do not use them, except CC 87 and 88.
+Settings are remembered even in programs that do not use them, except CC 87 and 88. Program 5 takes everything program 0 takes.
 
 | CC | Name | Values | Default | Programs | Panel |
 |---|---|---|---|---|---|
@@ -620,7 +758,7 @@ Settings are remembered even in programs that do not use them, except CC 87 and 
 | 89 | Second oscillator: wave | 0-63 saw, 64-127 square | square | 0 | `SU` |
 | 90 | Second oscillator: semitones | 40-88 = -24 to +24, 64 = 0; outside that the end value | 52 (-12) | 0 | `SE` |
 | 91 | nothing | | | | |
-| 92 | Second oscillator: level on OUT R | 0 off | 0 | 0 | `So` |
+| 92 | Second oscillator: level on OUT R | 0 off | 26 | 0 | `So` |
 | 93 | nothing | | | | |
 | 94 | Second oscillator: detune | 14-114 = -50 to +50 cents, 64 = 0; outside that the end value | 64 | 0 | `Sd` |
 | 95 | Second oscillator: level into the filter | 0 off | 0 | 0 | `SF` |
@@ -642,7 +780,8 @@ Settings are remembered even in programs that do not use them, except CC 87 and 
 | 116 | Random drum pattern | 1-127 its number, 0 built-in | 0 | 1 2 3 4 | VARIATION |
 | 117 | Save a setup | slot 0-7; higher values start over at 8. **Overwrites the slot** | | all | `rc` |
 | 118 | Load a setup | slot 0-7; higher values start over at 8 | | all | `rc` |
-| 119-122 | nothing | | | | |
+| 119 | Kit of programs 1 and 3 | 0-63 606, 64-127 808 | 606 | 1 3 | `bo` |
+| 120-122 | nothing | | | | |
 | 123 | All Notes Off | any value; does not stop the sequencer | | all | |
 | 124-127 | nothing | | | | |
 
@@ -650,9 +789,10 @@ Keep controllers sent by other gear in mind: a stray CC 117 overwrites a setup.
 
 ## CC list: the drum channel
 
-In program 0 the drum channel does nothing. Every default below comes back at each program change.
+In programs 0 and 5 the drum channel does nothing. Every default below comes back at each program change, and in programs 1 and 3 at
+each change of kit.
 
-| CC | 606 (programs 1, 3) | 808 (program 2) | Max 606 (program 4) | Default |
+| CC | 606 or 808 (programs 1, 3) | 808 (program 2) | Max 606 (program 4) | Default |
 |---|---|---|---|---|
 | 0-19 | nothing | nothing | nothing | |
 | 20 | kick level | kick level | kick level | 64 |
@@ -679,9 +819,9 @@ In program 0 the drum channel does nothing. Every default below comes back at ea
 | 54 | nothing | decay of toms, claves, rim shot | nothing | 64 |
 | 55 | nothing | nothing | cymbal level | 64 |
 | 56 | nothing | nothing | cymbal decay | 64 |
-| 57 | nothing | nothing | compression amount | 64 |
+| 57 | nothing | nothing | clap level | 64 |
 | 58 | nothing | nothing | drive | 64 |
-| 59 | nothing | nothing | compressor release | 64 |
+| 59 | nothing | nothing | clap decay | 64 |
 | 60-69 | nothing | nothing | nothing | |
 | 70 | nothing | kick pan | nothing | 64 |
 | 71 | nothing | snare pan | snare pan | 52 |
@@ -690,14 +830,14 @@ In program 0 the drum channel does nothing. Every default below comes back at ea
 | 74 | nothing | high tom pan | high tom pan | 40 |
 | 75 | nothing | pan of both hats | pan of both hats | 24 |
 | 76 | nothing | nothing | cymbal pan | 96 |
-| 77 | nothing | clap pan | nothing | 76 |
+| 77 | nothing | clap pan | clap pan | 76 |
 | 78 | nothing | cowbell pan | nothing | 88 |
 | 79 | nothing | claves pan | nothing | 36 |
 | 80 | nothing | rim shot pan | nothing | 48 |
 | 81-127 | nothing | nothing | nothing | |
 
 CC 20-59 run from 0 to 127 with 64 as the original setting; what the ends mean is under [Drum controls](#drum-controls). CC
-70-80 run from 0 (left) to 127 (right). CC 57 at 0 still compresses, at a quarter of the original amount.
+70-80 run from 0 (left) to 127 (right).
 
 ## SysEx monitor
 
@@ -722,19 +862,19 @@ Reply (`op+40` is the op plus 40 hex):
 - All numbers in the messages are hexadecimal. A frame may have at most 17 bytes between F0 and F7; longer ones are ignored.
 - A refused request (unknown op, missing or bad arguments) is answered with `7F op`.
 - Send one request at a time and wait for its answer. Counted from the first byte of the request to the last of the reply,
-  in the emulator: about 10 ms for short requests, 25 ms for op 08, 45 ms for a 4-byte EEPROM poke, 55 ms for a 64-byte
-  peek, 85 ms for a 64-byte peek of the EEPROM, and 190 ms for op 05 with a whole program (258 words). Allow some more in a
+  in the emulator: about 10 ms for short requests, 25 ms for op 08 (0.2 s in program 5), 45 ms for a 4-byte EEPROM poke (0.2 s if it completes a stored program), 55 ms for a 64-byte
+  peek, 85 ms for a 64-byte peek of the EEPROM, and 220 ms for op 05 with a whole program (258 words). Allow some more in a
   time-out.
 
 | Op | Request arguments | Reply | Does |
 |---|---|---|---|
-| 00 ping | | `40 03 03 03 00` | version 3.03, build 3, flags 0 |
+| 00 ping | | `40 03 03 03 07` | version 3.03, build 3, [what this build has](#which-build-is-it) |
 | 01 peek | `sp a0 a1 a2 n` | `41 sp a0 a1 a2 n`, then 2n nibbles, high one first | reads n bytes, up to 40 hex (64) |
 | 02 poke | `sp a0 a1 a2 hi d0..d3` | `42 sp a0 a1 a2 sum` | writes 1-4 bytes. `sum` = sum of the bytes read back, low 7 bits |
 | 03 call | `a0 a1 a2 hi A B` | `43 hi A B` | calls the 8051 code at the address with registers A and B, and returns them |
-| 05 program load | `a0 a1 a2 nlo nhi` | `45 a0 a1 a2` | loads nlo + 128 x nhi DSP words of three bytes from the EEPROM; returns the address after them |
-| 06 note | `k n g` | `46 k n g` | writes note n's pitch to coefficient k, and gate g (0 = off) to k + 1. Refused in programs 2 and 4, which have no 303 voice |
-| 08 sound reload | | `48` | loads the running program again with the whole power-on default sound: the 303's settings, second oscillator, live input, FX mode, delay sync, LFOs, tempo, patterns, drum controls and pans. The program stays, and so does a running sequencer |
+| 05 program load | `a0 a1 a2 nlo nhi` | `45 a0 a1 a2` | loads nlo + 128 x nhi DSP words of three bytes from the EEPROM; returns the address after them. Then as [after 0B](#loading-a-dsp-program-by-sysex) |
+| 06 note | `k n g` | `46 k n g` | writes note n's pitch to coefficient k, and gate g (0 = off) to k + 1. k is 10 (hex), the 303 voice's; any other is refused. Refused too in programs 2 and 4, which have no 303 voice |
+| 08 sound reload | | `48` | loads the running program again with the whole power-on default sound: the 303's settings, second oscillator, live input, FX mode, delay sync, LFOs, tempo, patterns, the 606 kit, drum controls and pans. The program stays, and so does a running sequencer |
 | 09 load begin | | `49` | begins a DSP program straight from SysEx: see [below](#loading-a-dsp-program-by-sysex) |
 | 0A load data | `i hi d0..d5` | `4A i` | the next two words of it. The reply names the frame that comes next |
 | 0B load end | | `4B` | ends it: the program runs |
@@ -754,25 +894,38 @@ Examples:
 
 | Message | Does |
 |---|---|
-| `F0 00 20 32 7F 07 48 00 F7` | ping. The reply on channel 1: `F0 00 20 32 00 07 08 40 03 03 03 00 F7` |
+| `F0 00 20 32 7F 07 48 00 F7` | ping. The reply on channel 1: `F0 00 20 32 00 07 08 40 03 03 03 07 F7` |
 | `F0 00 20 32 7F 07 48 01 02 68 07 00 04 F7` | reads the four settings bytes at EEPROM 0x3E8 |
 | `F0 00 20 32 7F 07 48 02 02 68 07 00 00 01 F7` | sets the 303's MIDI channel to 1 |
+
+### Which build is it
+
+Earlier builds were also named b3. The last byte of the ping's answer, 0 in those, tells them apart:
+
+| Bit | Value | Means |
+|---|---|---|
+| 0 | 1 | [program 5](#a-program-of-your-own) and [the upload](#loading-a-dsp-program-by-sysex) exist, and only coefficients that such a program reads are written |
+| 1 | 2 | the max 606 has a clap, on note 39, CC 57, 59 and 77 |
+| 2 | 4 | the kit of programs 1 and 3 can be chosen: page `bo`, CC 119, setups |
+
+This build answers 7. With a 0 there, some earlier builds had program 5 and the upload, but could spoil coefficients in them.
 
 What is in the EEPROM:
 
 | Address | Holds |
 |---|---|
 | 0x000-0x17F | the setups, 48 bytes a slot |
+| 0x180-0x3E7 | [a program of your own](#how-it-is-stored) |
 | 0x3E8 | the 303's channel, 0 = off |
 | 0x3EA | bit 0: receive program changes |
 | 0x3EB | bit 0: receive control changes |
-| 0x3F8 | a developer's start-up switch: 0xA3 loads a DSP program from EEPROM address 0 (where the setups are, so the two cannot be used together), 0x00 loads no sound program, anything else is the normal start |
+| 0x3F8 | a developer's start-up switch: 0xA3 loads a DSP program from EEPROM address 0 (where the setups and program 5 are, so they cannot be used together), with the start values of program 0 in the coefficients; 0x00 loads no sound program, anything else is the normal start |
 | 0x3F9 | the drum channel, 1-16; anything else means 10 |
 
 ### Loading a DSP program by SysEx
 
-Ops 09, 0A and 0B put a TMS57002 program into the DSP without touching the EEPROM. Nothing is stored: the program is gone
-after the next program change or power-off. Tested in the emulator only, not yet on a real unit.
+Ops 09, 0A and 0B put a TMS57002 program into the DSP without touching the EEPROM, for trying programs out and for those too
+long to [store](#a-program-of-your-own). Nothing is stored: the program is gone after the next program change or power-off. Tested in the emulator only, not yet on a real unit.
 
 1. `09`. Reply `49`. The sound stops.
 2. 129 times `0A i hi d0 d1 d2 d3 d4 d5`, `i` = 0 to 128 (128 is sent as 0). Each frame carries two words of three bytes, high byte
@@ -789,24 +942,33 @@ Waiting for each answer, this takes about 1.3 s.
 - **If the frames stop**, the unit loads its own program again 2 s after the last good one. A program change, op 08 or
   loading a setup does the same at once.
 - **Afterwards** the panel shows program 0, and notes, control changes, the LFOs and the sequencer write the coefficients they
-  write in program 0, whether the new program uses them or not. The new program must read all of them once a sample: a write to a
-  coefficient that it never reads spoils the next write. The
-  [DSP program format](web/docs/dsp-program-format.md#what-the-firmware-does-to-your-program) lists them. The unit does not write any start values: set the coefficients
-  your program needs with op 02, space 3, after 0B. A program change, also to 0, brings the normal programs back, and so
+  write in program 0, as far as the new program [reads them](#a-program-of-your-own). The
+  [DSP program format](web/docs/dsp-program-format.md#what-the-firmware-does-to-your-program) lists them with their values. The unit does
+  not write any start values: set the coefficients your program needs with op 02, space 3, after 0B. That may be any coefficient, since
+  op 02 reads each one back at once. A program change, also to 0, brings the normal programs back, and so
   does a wheel step on the page `Pr`.
-- A wrong DSP program can make loud noise. Every program should end as [SOURCE.md](SOURCE.md#the-ending) says, or op 01 cannot
-  read coefficients.
+- A wrong DSP program can make loud noise. Every program should end as [SOURCE.md](SOURCE.md#the-ending) says: in one that
+  does not, ops 01 and 02 are refused for space 3.
 
 ## Known limits
 
-- **Program change**: takes about 20 ms. If more than 63 MIDI bytes arrive in that time, the rest are lost. Leave 25 ms
-  after a program change before you send a burst of CCs.
-- **Saving** takes about 0.3 s and **loading** 30-50 ms, longer under dense MIDI. A CC sent in that time can end up in the
+- **Program change**: takes about 20 ms, to program 5 up to 0.19 s. If more than 63 MIDI bytes arrive in that time, the rest are
+  lost. Leave 25 ms after a program change, 0.22 s after one to program 5, before you send a burst of CCs.
+- **After lost bytes** the unit ignores everything up to the next status byte, so that a number is never taken for a value or the
+  other way round. A sender that uses running status (one status byte for many messages) is then not heard until it sends a
+  status byte again; a note whose note-off was among them sounds on until the next note-off for it or CC 123.
+- **Saving** takes about 0.3 s and **loading** 30-50 ms, longer under dense MIDI and with program 5. A CC sent in that time can end up in the
   setup, or be overwritten by it. If several requests arrive meanwhile, only the last one is done.
-- **Very dense MIDI**: while 24 or more bytes are waiting, the LFOs and the lights pause to leave more time for the notes. A
-  MIDI line completely full of drum messages can still be too much: in the emulator up to about 0.5 % of the bytes were lost
-  with nothing but drum hits in program 2, and up to about 6 % with nothing but drum CCs in programs 2 and 4. A hit or CC is
-  then missing or wrong. At 80 % of a full line nothing was lost.
+- **Very dense MIDI**: while 8 or more bytes are waiting the digits pause, and from 24 the LFOs and the lights too, to leave
+  more time for the notes. A MIDI line full of drum hits can still be too much for program 2. Measured in the emulator, with random hits
+  over all notes of [the table](#notes) and three bytes a hit: nothing was lost at 80 % of a full line, about 1 % of the bytes at 90 %
+  and about 6 % at 100 %. With only those notes that have a drum in program 2 it was 0.5 %, 5 % and 11 %. With running status
+  more hits fit on the line, and losses start at about 60 %. Hits are then missing, as above. The other programs, and drum CCs in all of
+  them, lost nothing with three bytes a message; with running status a few bytes, from about 90 % of a full line.
+- **Note 0**: while the sequencer is stopped, the 303 ignores the note-off of MIDI note 0. The note sounds on until the next note
+  or CC 123. All other notes are right.
+- **FX mode and accents**: if you switch FX mode off (program 0) while an accented note is held, the note ends but its accent stays on
+  until the next note. CC 123 does not clear it.
 - **MIDI clock always wins** over `tE` and CC 105 while it runs.
 - **Slow clocks**: below 60 BPM the sequencer follows the clock, but the tied delay and the internal tempo do not take its
   tempo over.
@@ -834,11 +996,11 @@ Behringer DSP1000P with firmware 3.03, build 3. o = yes, x = no.
 | Aftertouch | Key | x | x | |
 | | Channel | x | x | |
 | Pitch bend | | x | x | |
-| Control change | 70-90, 92, 94, 95, 102-118 | x | o | 303's channel: [list](#cc-list-the-303s-channel) |
+| Control change | 70-90, 92, 94, 95, 102-119 | x | o | 303's channel: [list](#cc-list-the-303s-channel) |
 | | 20-31, 46-59, 70-80 | x | o | drum channel: [list](#cc-list-the-drum-channel) |
 | | RPN, NRPN | x | x | |
-| Program change | Range | x | 0-4 | 303's channel; 5-127 ignored |
-| | True number | x | 0-4 | |
+| Program change | Range | x | 0-5 | 303's channel; 5 only when a program is stored; 6-127 ignored |
+| | True number | x | 0-5 | |
 | System exclusive | | o | o | [monitor](#sysex-monitor); sent only as an answer |
 | System common | Song position | x | x | |
 | | Song select | x | x | |
