@@ -6,13 +6,14 @@ import { FULL, formatValue, fraction, toWord } from '../../js/dsp/coef.js';
 import { LIVE_SLOTS, POWER_ON, POWER_ON_SLOTS, firmwarePitch } from '../../js/dsp/firmware.js';
 import { OPS } from '../../js/dsp/optable.js';
 import { addReads, compilePackage, controlPosition, controlValue, controlWord, firmwareEffects, newPackage, noteWrites, packageToJson, parsePackage, powerOnDifferences } from '../../js/dsp/package.js';
-import { readStoredPackage, removeStored, storeProgram, storedForm } from '../../js/dsp/store.js';
+import { discardStore, displacedPackage, lookAtStore, pendingStore, putBackStored, readStoredPackage, removeStored, storeProgram, storedForm } from '../../js/dsp/store.js';
 import * as U from '../../js/dsp/upload.js';
 import { createDemoPort } from '../../js/demo/demo.js';
 import { DspChip } from '../../js/demo/dsp.js';
 import { Machine } from '../../js/demo/machine.js';
 import { Unit } from '../../js/unit.js';
 import * as wire from '../../js/wire.js';
+import { setupFromRam } from '../../js/setup.js';
 import * as S from '../../js/stored.js';
 import { FakeStore, FakeUnit } from './fake-unit.js';
 
@@ -597,7 +598,9 @@ test('a program is stored as number 5, read back and taken away', async (g) => {
   same(unit.ee.slice(0, S.BASE), before.slice(0, S.BASE), 'the setups');
   same(unit.ee.slice(S.BASE + r.bytes), before.slice(S.BASE + r.bytes), 'what follows');
   ok(unit.checks <= 1, `${unit.checks} checks of the whole`);
+  eq(o.storage.map.size, 0, 'nothing left in the storage');
   const back = compilePackage(await readStoredPackage(unit));
+  eq([back.midi, back.firmwareNotes], [{ pitch: [0x10], pitchJump: [0x1D], gateVelocity: [0x11], trigger: [0x1B, 0x1C] }, true], 'notes play it');
   eq([back.errors, back.words, back.name], [[], asStored(c).words, 'SAW']);
   eq([...back.start].sort((a, b) => a[0] - b[0]).filter((x) => x[1]), [...asStored(c).start].sort((a, b) => a[0] - b[0]).filter((x) => x[1]), 'its values');
   // over it, for a moment, an upload; and a program that starts at power-on, which has to go first
@@ -613,6 +616,148 @@ test('a program is stored as number 5, read back and taken away', async (g) => {
   eq([unit.stored, await readStoredPackage(unit)], [false, null]);
   same(unit.ee.slice(0, S.BASE), before.slice(0, S.BASE), 'the setups at the end');
 });
+test('what a program that is read back does with notes', async () => {
+  const { unit } = owner();
+  const read = async (/** @type {string} */ body) => {
+    const c = compilePackage(newPackage('T', prog(body)));
+    unit.ee.set(S.build('T', c.words, []), S.BASE);
+    return (await readStoredPackage(unit)).midi;
+  };
+  eq(await read('lacc c(10)\nadd c(11),a\nsacd d(00)'), { pitch: ['0x10'], gateVelocity: ['0x11'] });
+  eq(await read('lacc c(20)\nadd c(21),a\nsacd d(00)\nlacc c(10)'), {}, 'a slot read for nothing is no note slot');
+});
+/** Setups that count as such in the first two slots. @param {FakeUnit} unit */
+const goodSetups = (unit) => { for (const i of [0, 1]) unit.ee.set(setupFromRam((a) => (a === 0x79 ? i : a === 0x12 ? 100 : 0)), 48 * i); };
+test('setups from a file leave a program 5 that was stored since', async (g) => {
+  const c = saw(g);
+  for (const how of ['uninstall', 'repair', 'broken']) {
+    const { unit, o, before } = owner();
+    const { backup } = await U.installAtPowerOn(unit, c, undefined, { ...o, confirmed: true });
+    eq(await U.uninstall(unit, undefined, o), { setupsRestored: true });
+    await storeProgram(unit, asStored(c), undefined, o);
+    unit.ee.fill(0x11, 0, S.BASE);
+    const place = unit.ee.slice(S.BASE);
+    if (how === 'repair') eq(await U.repair(unit, undefined, { ...o, backup, confirmed: true }), true);
+    else {
+      if (how === 'broken') {
+        unit.dieAt = unit.calls + 40;
+        eq((await fails(U.uninstall(unit, undefined, { ...o, backup, confirmed: true }), 'link')).needsRepair, true);
+        unit.dieAt = Infinity;
+        eq(await U.repair(unit, undefined, { ...o, confirmed: true }), true);
+      } else eq(await U.uninstall(unit, undefined, { ...o, backup, confirmed: true }), { setupsRestored: true, programKept: true });
+    }
+    ok(unit.stored, `${how}: program 5 is gone`);
+    same(unit.ee.slice(S.BASE), place, `${how}: program 5`);
+    same(unit.ee.slice(0, S.BASE), before.slice(0, S.BASE), `${how}: the setups`);
+    ok(await U.belongs(unit, backup), 'the setups are this unit\'s, whatever program 5 is');
+  }
+  // the same program 5 as in the backup, or none: all of it goes back, as ever
+  const { unit, o } = owner();
+  await storeProgram(unit, asStored(c), undefined, o);
+  const before = unit.ee.slice();
+  const { backup } = await U.installAtPowerOn(unit, c, undefined, { ...o, confirmed: true });
+  eq(await U.uninstall(unit, undefined, { ...o, backup }), { setupsRestored: true });
+  same(unit.ee, before, 'all');
+});
+test('a backup with an installed program does not go over a program 5', async (g) => {
+  const c = saw(g);
+  const { unit: a, o } = owner();
+  await U.installAtPowerOn(a, c, undefined, { ...o, confirmed: true });
+  a.dieAt = a.calls + 100;
+  await fails(U.uploadProgram(a, parsePackage(g.packages['template.json']), undefined, o), 'link');
+  const { unit: b, o: own } = owner();
+  await storeProgram(b, asStored(c), undefined, own);
+  const before = b.ee.slice();
+  await fails(U.repair(b, undefined, { ...o, confirmed: true }), 'stored-program');
+  same(b.ee, before, 'unchanged');
+  ok(U.pendingRepair(o), 'still kept');
+});
+test('a write that goes astray in a store does not cost a setup', async (g) => {
+  const c = saw(g);
+  for (const [when, at, bytes] of /** @type {[number, number, number[]][]} */ ([[1, 3, [5, 0x68, 0]], [30, 0x50, [1, 2]], [55, 0x30, [0]]])) {
+    for (const breaks of [false, true]) {
+      const { unit, o } = owner();
+      goodSetups(unit);
+      const before = unit.ee.slice(0, S.BASE);
+      const poke = unit.poke.bind(unit);
+      let n = 0;
+      unit.poke = async (s, a, b) => {
+        if (n++ === when) { unit.ee.set(bytes, at); if (breaks) throw new Error('no answer'); }
+        return poke(s, a, b);
+      };
+      if (breaks) await fails(storeProgram(unit, asStored(c), undefined, o), 'link');
+      else await storeProgram(unit, asStored(c), undefined, o);
+      ok(n > when, 'no stray write');
+      same(unit.ee.slice(0, S.BASE), before, `the setups, ${at} ${breaks}`);
+      eq([unit.stored, o.storage.map.size], [!breaks, 0]);
+    }
+  }
+});
+test('what a store displaced is kept until it is back', async (g) => {
+  const c = saw(g);
+  const older = storedForm(compilePackage(parsePackage(g.packages['template.json'])));
+  const old = S.build('OLD', older.words, older.start);
+  const broken = async (/** @type {number} */ at) => {
+    const x = owner();
+    goodSetups(x.unit);
+    x.unit.ee.set(old, S.BASE);
+    const before = x.unit.ee.slice();
+    x.unit.dieAt = at;
+    const e = await fails(storeProgram(x.unit, asStored(c), undefined, x.o), 'link');
+    x.unit.dieAt = Infinity;
+    return { ...x, before, e };
+  };
+  const { unit, o, before, e } = await broken(40);
+  ok(/not known/.test(e.message) && /kept in this browser/.test(e.message), e.message);
+  eq(unit.stored, false);
+  const kept = /** @type {any} */ (pendingStore(o));
+  eq([kept.program, displacedPackage(kept).name], ['SAW', 'OLD']);
+  await fails(storeProgram(unit, asStored(c), undefined, o), 'pending-program');
+  await fails(/** @type {any} */ (removeStored(unit, o)), 'pending-program');
+  // a stray write has hit setup 0; setup 1 was saved anew since, which is right
+  unit.ee.set([5, 0x68, 0], 3);
+  unit.ee.set(setupFromRam((a) => (a === 0x12 ? 120 : 0)), 48);
+  const now = unit.ee.slice(48, 96);
+  const state = await lookAtStore(unit, kept);
+  eq([state.belongs, state.unchanged, state.complete, state.broken], [true, false, false, [0]]);
+  // another unit is asked for, and keeps its setups
+  const other = owner().unit;
+  other.ee = other.ee.map((x, i) => (i < S.END ? x ^ 0x55 : x));
+  const mine = other.ee.slice();
+  await fails(putBackStored(other, undefined, o), 'other-unit');
+  same(other.ee, mine, 'the other unit');
+  await putBackStored(other, undefined, { storage: Object.assign(new FakeStore(), { map: new Map(o.storage.map) }), confirmed: true });
+  same(other.ee.slice(0, S.BASE), mine.slice(0, S.BASE), 'its setups');
+  ok(other.stored, 'after a yes');
+  // a break on the way back keeps it too
+  unit.dieAt = unit.calls + 16;
+  await fails(putBackStored(unit, undefined, o), 'link');
+  unit.dieAt = Infinity;
+  ok(pendingStore(o), 'still kept');
+  eq(await putBackStored(unit, undefined, o), true);
+  same(unit.ee.slice(S.BASE), before.slice(S.BASE), 'the old program');
+  same(unit.ee.slice(0, 48), before.slice(0, 48), 'the setup that was hit');
+  same(unit.ee.slice(48, 96), now, 'the one saved since');
+  eq([pendingStore(o), await putBackStored(unit, undefined, o)], [null, false]);
+  // dead in the last phase: the page does not claim to know, and the new program is seen to be whole
+  const whole = owner();
+  whole.unit.ee.set(old, S.BASE);
+  let verify = 0;
+  await storeProgram(whole.unit, asStored(c), (p) => { if (p.phase === 'verify') verify = whole.unit.calls; }, whole.o);
+  const late = await broken(verify + 1);
+  ok(/not known/.test(late.e.message) && !/no program 5 now/.test(late.e.message), late.e.message);
+  ok(late.unit.stored, 'the new one is in');
+  eq((await lookAtStore(late.unit, /** @type {any} */ (pendingStore(late.o)))).complete, true);
+  await discardStore(late.o);
+  eq(pendingStore(late.o), null);
+  // no storage, no store; a damaged record is none
+  const x = owner();
+  x.o.storage.full = true;
+  await fails(storeProgram(x.unit, asStored(c), undefined, x.o), 'no-storage');
+  eq(x.unit.eeWritten, 0);
+  x.o.storage.map.set(U.KEYS.storing, '{"v":1}');
+  eq(pendingStore(x.o), null);
+});
 test('a store that breaks off leaves the program before it, or none', async (g) => {
   const c = saw(g);
   const old = S.build('OLD', c.words, [[0x45, 5]]);
@@ -627,9 +772,8 @@ test('a store that breaks off leaves the program before it, or none', async (g) 
     unit.dieAt = at;
     const e = await fails(storeProgram(unit, asStored(c), undefined, o), 'link');
     unit.dieAt = Infinity;
-    const [name, says] = [unit.stored && S.head(unit.ee.slice(S.BASE))?.name, /no program 5 now/.test(e.message)];
-    ok(!says || name === false || name === 'SAW', `at ${at}: ${name} ${e.message}`);
-    if (name !== 'SAW') eq(says, name === false, `at ${at}: ${e.message}`);
+    ok(!/no program 5 now/.test(e.message), `at ${at}: ${e.message}`);
+    eq(/Nothing was changed/.test(e.message), pendingStore(o) === null, `at ${at}: ${e.message}`);
     same(unit.ee.slice(0, S.BASE), before.slice(0, S.BASE), `the setups at ${at}`);
     same(unit.ee.slice(S.END), before.slice(S.END), `the settings at ${at}`);
   }
@@ -688,6 +832,13 @@ test('the stored form leaves out the reads for earlier builds, and nothing else'
   eq(c.errors, []);
   const f = storedForm(c);
   eq([disassembleProgram(f.words).split('\n').slice(2, 6), [...f.start.keys()], f.dropped], [['lacc c(10)', 'bnz 03', 'sacc c(12)', 'bioz 07'], [0x10], 2]);
+  // a read that an rptk repeats stays, or the rptk would repeat the ending
+  const r = compilePackage(newPackage('T', prog('lacc c(10)\nsacd d(00)\nrptk 03\nlacc c(20)\nlacc c(21)')));
+  eq(r.errors, []);
+  eq([disassembleProgram(storedForm(r).words).split('\n').slice(2, 7), storedForm(r).dropped], [['lacc c(10)', 'sacd d(00)', 'rptk 03', 'lacc c(20)', 'bioz 08'], 1]);
+  // where the reads give the delay memory its time they stay too
+  const d = compilePackage(newPackage('T', prog(`lacc c(10)\nwre d(00),c*\n${'nop\n'.repeat(14)}rde c(12)\n${'lacc c(20)\n'.repeat(14)}`)));
+  eq([d.errors, d.check.warnings, storedForm(d).dropped, storedForm(d).words], [[], [], 0, d.words]);
   for (const text of Object.values(g.packages)) eq(checkProgram(storedForm(compilePackage(parsePackage(/** @type {string} */ (text)))).words).errors, []);
 });
 test('the examples fit into the unit, and what they read is found', (g) => {
@@ -792,6 +943,35 @@ test('demo unit: upload, play, back, install, power-on, remove (about a minute)'
   same(await all(), before, 'EEPROM after removal');
   unit.close();
   return `an upload takes ${seconds.toFixed(0)} s`;
+});
+
+test('demo unit: a store in which bytes of an address get lost', async (g) => {
+  const port = createDemoPort({ persist: false });
+  await port.ready;
+  await sleep(1200);
+  const unit = new Unit(port, { timeout: 600, eepromTimeout: 800 });
+  await unit.connect();
+  const o = { storage: new FakeStore() };
+  for (const slot of [0, 1]) await unit.setups.save(slot);
+  const before = await unit.peek(2, 0, S.BASE);
+  /** @type {string[]} */
+  const strays = [];
+  unit.addEventListener('stray', (e) => { const { space, addr } = /** @type {CustomEvent} */ (e).detail; strays.push(`${space} ${addr}`); });
+  const send = port.send.bind(port);
+  let lose = 9;                                                 // a0 first, then a1
+  port.send = (b) => {
+    if (lose < 11 && b[0] === 0xF0 && b[7] === 2 && b[8] === 2 && (b[9] | b[10] << 7) === 0x1D0) {
+      const at = lose++;
+      return send(Array.from(b).filter((_, i) => i !== at));
+    }
+    return send(b);
+  };
+  await storeProgram(unit, asStored(saw(g)), undefined, o);
+  eq([lose, strays.length], [11, 2], strays.join());
+  same(await unit.peek(2, 0, S.BASE), before, 'the setups');
+  ok(await unit.readStored(), 'not stored');
+  unit.close();
+  return `they went to ${strays.join(' and ')}`;
 });
 
 /** @param {any} golden @param {string} [only] */

@@ -22,7 +22,7 @@
 import { PROGRAM_WORDS, disassembleWord, toBytes } from './asm.js';
 import { bytesWord, wordBytes } from './coef.js';
 import { EEPROM, RAM } from './firmware.js';
-import { BASE as STORED } from '../stored.js';
+import { BASE as STORED, HEAD as STORED_HEAD, head as storedHead, parse as parseStored } from '../stored.js';
 import { USER_PROGRAM } from '../params.js';
 import { freeLock, takeLock } from './locks.js';
 import { compilePackage, controlWord, noteWrites } from './package.js';
@@ -35,7 +35,8 @@ const ID_TEXT = 'DSP1000P fw 3.03';
 const EELOAD_TIMEOUT = 1500;
 
 /** Keys of the browser storage. */
-export const KEYS = { pending: 'virtualizer-303.dsp.pending', running: 'virtualizer-303.dsp.running', installed: 'virtualizer-303.dsp.installed' };
+export const KEYS = { pending: 'virtualizer-303.dsp.pending', running: 'virtualizer-303.dsp.running', installed: 'virtualizer-303.dsp.installed',
+  storing: 'virtualizer-303.dsp.storing' };
 
 export const INSTALL_WARNING = 'The program will be stored in the unit and start by itself at every power-on. It takes the place of the ' +
   '8 setups: they are gone from the unit until you remove the program here. This page keeps a copy of them in this browser; save it as ' +
@@ -44,7 +45,7 @@ export const INSTALL_WARNING = 'The program will be stored in the unit and start
 
 /**
  * @typedef {'bad-program'|'wrong-firmware'|'pending-backup'|'no-storage'|'verify'|'no-answer'|'cancelled'|'needs-confirm'|'bad-backup'|'link'|
- *   'other-tab'|'other-unit'|'kept-backup'|'old-build'|'installed'} UploadCode
+ *   'other-tab'|'other-unit'|'kept-backup'|'old-build'|'installed'|'stored-program'|'pending-program'} UploadCode
  */
 export class UploadError extends Error {
   /**
@@ -97,10 +98,10 @@ export function storeOf(o) {
   throw new UploadError('no-storage', 'This browser does not let the page keep data, so a backup of your setups could be lost. Allow site data and try again.');
 }
 
-const toHex = (/** @type {Uint8Array} */ b) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
-const fromHex = (/** @type {string} */ s) => Uint8Array.from(s.match(/../g) ?? [], (x) => parseInt(x, 16));
+export const toHex = (/** @type {Uint8Array} */ b) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+export const fromHex = (/** @type {string} */ s) => Uint8Array.from(s.match(/../g) ?? [], (x) => parseInt(x, 16));
 /** Fletcher-style checksum: finds changed and swapped bytes. @param {Uint8Array} b */
-function checksum(b) {
+export function checksum(b) {
   let x = 1, y = 0;
   for (const v of b) { x = (x + v) % 65521; y = (y + x) % 65521; }
   return y * 65536 + x;
@@ -154,14 +155,28 @@ export async function exclusive(o, job) {
 export const busyElsewhere = (o) => freeLock(lockName(o));
 
 /**
+ * How much of a backup may go into the unit as it is now. A backup reaches into the place of program 5: one that was stored after the
+ * backup was made must not be lost to it.
+ * @param {any} unit @param {Uint8Array} want the backup's bytes @returns {Promise<number>} bytes from 0 on: all, or only the setups
+ */
+async function room(unit, want) {
+  const h = storedHead(await readEeprom(unit, STORED, STORED_HEAD));
+  if (!h) return want.length;
+  const now = await readEeprom(unit, STORED, h.bytes);
+  const old = want.slice(STORED, STORED + h.bytes);
+  return parseStored(now) && toHex(now.slice(0, old.length)) !== toHex(old) ? STORED : want.length;
+}
+
+/**
  * Whether the setups of a backup are missing in this unit: in each group of 4 bytes its EEPROM must hold either the backup's bytes
- * or those of the program that was going in. Another unit has something else somewhere.
+ * or those of the program that was going in. Another unit has something else somewhere. A program 5 stored since says nothing either way.
  * @param {any} unit @param {Backup} b @returns {Promise<boolean>} false: another unit, or the unit was changed since, or the
  *   backup does not say what program it was
  */
 export async function belongs(unit, b) {
   const [have, want, image] = [await readEeprom(unit, EEPROM.PROGRAM, EEPROM.PROGRAM_BYTES), fromHex(b.bytes), fromHex(b.image ?? '')];
-  for (let i = 0; i < want.length; i += 4) {
+  const size = await room(unit, want);
+  for (let i = 0; i < size; i += 4) {
     const is = (/** @type {Uint8Array} */ x) => toHex(have.slice(i, i + 4)) === toHex(x.slice(i, i + 4));
     if (!is(want) && !is(image)) return false;
   }
@@ -342,6 +357,14 @@ async function leaveProgram(unit, o, at, backup) {
   } catch { return 'still'; }
 }
 
+/** Wait until the unit has no setup to save or load. @param {any} unit */
+export async function settled(unit) {
+  for (let i = 0; (await unit.peek(SPACE.IRAM, RAM.JOB, 2)).some((/** @type {number} */ b) => b); i++) {
+    if (i > 100) throw new UploadError('no-answer', 'The unit does not finish saving a setup.');
+    await new Promise((resolve) => { setTimeout(resolve, 25); });
+  }
+}
+
 /**
  * The part both uploads share: backup, program in the EEPROM and in the DSP, starting values.
  * @param {any} unit @param {import('./package.js').Compiled} c @param {OnProgress} progress @param {Options} o
@@ -352,10 +375,7 @@ async function putIn(unit, c, progress, o, keep, state) {
   const at = (/** @type {Progress['phase']} */ phase, /** @type {string} */ text) =>
     (/** @type {number} */ done, /** @type {number} */ total) => progress({ phase, done, total, text });
   at('backup', 'Reading the setups')(0, 1);
-  for (let i = 0; (await unit.peek(SPACE.IRAM, RAM.JOB, 2)).some((/** @type {number} */ b) => b); i++) {
-    if (i > 100) throw new UploadError('no-answer', 'The unit does not finish saving a setup.');
-    await new Promise((resolve) => { setTimeout(resolve, 25); });
-  }
+  await settled(unit);
   const bytes = await readEeprom(unit, EEPROM.PROGRAM, EEPROM.PROGRAM_BYTES);
   const marker = (await readEeprom(unit, EEPROM.MARKER, 1))[0];
   const now = await ram(unit, RAM.PROG);
@@ -384,10 +404,10 @@ async function putIn(unit, c, progress, o, keep, state) {
 const setMarker = (unit, v) => writeEeprom(unit, EEPROM.MARKER, Uint8Array.of(v), () => {});
 
 /** Put back what a backup holds. The start of a program at power-on goes on only when all of it is in.
- *  @param {any} unit @param {Backup} b @param {OnProgress} progress */
-async function putBack(unit, b, progress) {
+ *  @param {any} unit @param {Backup} b @param {OnProgress} progress @param {number} [size] only so many bytes: see room() */
+async function putBack(unit, b, progress, size) {
   await setMarker(unit, b.marker === EEPROM.AUTOLOAD ? EEPROM.NORMAL : b.marker);
-  await writeEeprom(unit, EEPROM.PROGRAM, fromHex(b.bytes), (done, total) =>
+  await writeEeprom(unit, EEPROM.PROGRAM, fromHex(b.bytes).slice(0, size), (done, total) =>
     progress({ phase: 'restore', done, total, text: 'Putting the setups back' }));
   if (b.marker === EEPROM.AUTOLOAD) await setMarker(unit, b.marker);
 }
@@ -442,7 +462,7 @@ async function upload(unit, program, progress, o) {
 }
 
 /**
- * Write back the setups after a job that broke off.
+ * Write back the setups after a job that broke off. A program 5 that was stored since the backup was made stays.
  * @param {any} unit @param {OnProgress} [progress]
  * @param {Options & {backup?: Backup, confirmed?: boolean}} [o]  backup: from a file instead (the kept one goes too, unless it is
  *   another unit's); confirmed: the user wants them in this
@@ -460,7 +480,8 @@ async function keptBelongs(unit, b, o) {
   let kept;
   try { kept = pendingRepair(o); } catch (e) { return /** @type {any} */ (e).code === 'bad-backup'; }
   if (!kept || kept.bytes === b.bytes) return !!kept;
-  return await belongs(unit, kept) && toHex(await readEeprom(unit, EEPROM.PROGRAM, EEPROM.PROGRAM_BYTES)) !== kept.image;
+  const size = await room(unit, fromHex(kept.bytes));
+  return await belongs(unit, kept) && toHex(await readEeprom(unit, EEPROM.PROGRAM, size)) !== kept.image?.slice(0, 2 * size);
 }
 
 /** @param {any} unit @param {OnProgress} progress @param {Options & {backup?: Backup, confirmed?: boolean}} o */
@@ -472,7 +493,11 @@ async function mend(unit, progress, o) {
     await checkFirmware(unit);
     if (!o.confirmed) await checkBelongs(unit, b, true);
     if (o.backup) keptIsDone = await keptBelongs(unit, b, o);
-    await putBack(unit, b, progress);
+    const size = await room(unit, fromHex(b.bytes));
+    if (b.marker === EEPROM.AUTOLOAD && size === STORED) {
+      throw new UploadError('stored-program', 'This backup holds a program that starts at power-on, and the unit has a program 5 in the same place. Nothing was changed.');
+    }
+    await putBack(unit, b, progress, size);
   } catch (e) { throw wrap(e, true); }
   if (keptIsDone) storeOf(o).removeItem(KEYS.pending);
   if (b.marker !== EEPROM.AUTOLOAD) forgetInstalled(o, b);
@@ -619,10 +644,10 @@ async function install(unit, program, progress, o) {
  * Undo installAtPowerOn: normal start again, the setups back. Without a backup (another browser) the setups stay empty.
  * The program goes on running until returnToFirmware() or the next power-on.
  * If it breaks off, the setups are pending as after an upload: repair() finishes it, also on the next visit. It also puts the setups
- * of a backup file into a unit without an installed program.
+ * of a backup file into a unit without an installed program. A program 5 that was stored since the backup was made stays.
  * @param {any} unit @param {OnProgress} [progress]
  * @param {Options & {backup?: Backup, confirmed?: boolean}} [o]  backup: from a file; confirmed: as for repair()
- * @returns {Promise<{setupsRestored: boolean}>}
+ * @returns {Promise<{setupsRestored: boolean, programKept?: true}>} programKept: the unit has another program 5 than the backup, and keeps it
  * @throws {UploadError} 'other-unit': see confirmed
  */
 export const uninstall = (unit, progress = () => {}, o = {}) => exclusive(o, () => remove(unit, progress, o));
@@ -635,10 +660,12 @@ async function remove(unit, progress, o) {
   /** @type {Store|null} */
   let store = null;
   let pending = false;
+  let size = EEPROM.PROGRAM_BYTES;
   try {
     await checkFirmware(unit);
     if (b) {
       if (!o.confirmed) await checkBelongs(unit, b, false);
+      size = await room(unit, fromHex(b.bytes));
       try {
         store = storeOf(o);
         const other = store.getItem(KEYS.pending);
@@ -654,12 +681,12 @@ async function remove(unit, progress, o) {
       }
     }
     await setMarker(unit, marker);            // first: from here on a power cut leaves a unit that starts normally
-    if (b) await putBack(unit, b, progress);
+    if (b) await putBack(unit, b, progress, size);
   } catch (e) { throw wrap(e, pending || (e instanceof UploadError && e.needsRepair)); }
   if (pending) store?.removeItem(KEYS.pending);
   if (b) forgetInstalled(o, b);
   progress({ phase: 'done', done: 1, total: 1, text: b ? 'Removed, the setups are back' : 'Removed' });
-  return { setupsRestored: !!b };
+  return { setupsRestored: !!b, ...(size === STORED && { programKept: true }) };
 }
 
 /** Move a control of the running program. @param {any} unit @param {import('./package.js').Control} control @param {number} value */

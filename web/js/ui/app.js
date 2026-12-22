@@ -9,6 +9,7 @@ import { FIRMWARE, Unit } from '../unit.js';
 import { createDemoPort } from '../demo/demo.js';
 import * as midi from '../webmidi.js';
 import { NO_FEATURES, PROGRAMS, USER_PROGRAM, defaultOf, kitOf, paramByCC, paramById } from '../params.js';
+import { lookAtStore, pendingStore } from '../dsp/store.js';
 import * as upload from '../dsp/upload.js';
 import { takeLock } from '../dsp/locks.js';
 import { toast } from './dom.js';
@@ -19,6 +20,8 @@ const CONTROL_MS = 17;
 const SETTLE_MS = 350;
 /** The programs whose waveform cannot be changed, with its CC value. @type {Record<number, number>} */
 const FIXED_WAVE = { 1: 0, 3: 127 };
+/** So long after a restart the unit may still be on its way to the program that starts with it. */
+const START_MS = 4000;
 const PORTS_KEY = 'virtualizer-303.ports';
 
 /** @typedef {'none' | 'connecting' | 'on'} State */
@@ -100,6 +103,11 @@ export class App extends EventTarget {
     /** Setups kept for an installed program, while this unit has none installed and seems to miss them.
      *  @type {import('../dsp/upload.js').Backup | null} */
     this.leftOver = null;
+    /** A store of program 5 broke off: what was there before is only in this browser, and how the unit stands to it.
+     *  @type {{kept: import('../dsp/store.js').Displaced, belongs: boolean, complete: boolean, broken: number[]} | null} */
+    this.displaced = null;
+    /** When the unit was last seen to restart with an installed program. */
+    this.startedAt = -Infinity;
     /** The browser keeps setups for an installed program, of whatever unit. */
     this.hasBackup = false;
     /** Another tab of this page has a job of the DSP lab under way. */
@@ -310,6 +318,8 @@ export class App extends EventTarget {
     let pending = null;
     /** @type {App['leftOver']} */
     let leftOver = null;
+    /** @type {App['displaced']} */
+    let displaced = null;
     let hasBackup = false;
     const installed = await upload.isInstalled(unit).catch(() => this.installed);
     if (!other) {
@@ -325,8 +335,14 @@ export class App extends EventTarget {
         hasBackup = !!kept;
         if (kept && !pending && !installed && await belongs(kept)) leftOver = kept;
       } catch { /* no storage, or damaged: of no use */ }
+      const before = pendingStore(o);
+      if (before) {
+        const now = await lookAtStore(unit, before).catch(() => ({ belongs: true, unchanged: false, complete: false, broken: [] }));
+        if (now.unchanged) this.store.removeItem(upload.KEYS.storing);    // it broke off before the first write
+        else displaced = { kept: before, belongs: now.belongs, complete: now.complete, broken: now.broken };
+      }
     }
-    Object.assign(this, { installed, elsewhere: !!other, needsRepair: !!pending, pending, leftOver, hasBackup });
+    Object.assign(this, { displaced, installed, elsewhere: !!other, needsRepair: !!pending, pending, leftOver, hasBackup });
   }
 
   /** What is stored as program 5 now. @param {Unit} unit */
@@ -383,13 +399,25 @@ export class App extends EventTarget {
       for (const id of [...this.touched.keys()]) if (paramById(id).kit) this.touched.delete(id);
       this.changed();
     });
-    on('foreign', ({ foreign }) => { if (!foreign && this.lab && !this.busy) this.labEnded(); });
+    on('foreign', ({ foreign }) => {
+      if (foreign || !this.lab || this.busy) return;
+      // A unit that has just been switched on says so too, until the installed program is loaded: look again later.
+      const wait = this.startedAt + START_MS - performance.now();
+      if (wait <= 0) this.labEnded();
+      else setTimeout(() => { if (this.unit === unit && !unit.foreign && this.lab && !this.busy) this.labEnded(); }, wait);
+    });
+    on('stray', ({ space, addr }) => {
+      this._emit('setups');
+      if (!this.busy) toast(`A MIDI byte was lost, and the unit wrote to a wrong place${space === 2 ? ` in its memory (${addr.toString(16)})` : ''}. Look at the setups, and check the MIDI cables.`, 'error');
+    });
     on('stored', () => { if (!this.busy) this.readUser(unit); });
     on('restarted', () => {
       this.touched.clear();
       if (this.busy) return;
-      if (this.installed) this.startedInstalled();
-      else if (this.lab) this.labEnded();       // the unit has started with its own program
+      if (this.installed) {
+        this.startedAt = performance.now();
+        this.startedInstalled();
+      } else if (this.lab) this.labEnded();       // the unit has started with its own program
     });
     on('replaced', async ({ version, build, ok }) => {
       if (!ok) {
@@ -428,6 +456,8 @@ export class App extends EventTarget {
     this.needsRepair = false;
     this.pending = null;
     this.leftOver = null;
+    this.displaced = null;
+    this.startedAt = -Infinity;
     this.hasBackup = false;
     this.elsewhere = false;
     this.lastWords = null;

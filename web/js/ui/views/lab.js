@@ -360,7 +360,7 @@ export function build(app, scope) {
     if (!await confirmDialog({ title: `Store "${now.name}" in the unit?`, yes: 'Store and start', danger: true, text: h('div', {},
       h('p', {}, STORE_WARNING), old && h('p', {}, h('strong', {}, `"${old.name || 'A program without a name'}" is stored there now and will be lost.`), ' "Open the stored one" keeps it on this page, where you can save it as a file.'),
       isMoved() ? h('p', {}, 'Its controls are stored as they stand now.') : null,
-      h('p', {}, 'It takes about 15 seconds. The program starts afterwards: turn your monitors down, a new one can be loud. Its own knobs stay on this page only; in the unit it answers to notes and to the controllers it reads.')) })) return;
+      h('p', {}, 'It takes about 10 seconds. The program starts afterwards: turn your monitors down, a new one can be loud. Its own knobs stay on this page only; in the unit it answers to notes and to the controllers it reads.')) })) return;
     keyboard?.releaseAll();
     const r = await withProgress(`Storing "${now.name}"`, true, (unit, progress, o) => storeProgram(unit, { name, words: form.words, start: form.start }, progress, o), STORE_PHASES);
     if (!r) return;
@@ -398,7 +398,7 @@ export function build(app, scope) {
     const m = form && measure(form.words, form.start);
     say(storeSize, !m ? 'The program on this page has errors, so it cannot be stored.' : m.problems.length ? `The program on this page cannot be stored: ${m.problems.join('; ')}.`
         : `The program on this page takes ${m.bytes} of ${SIZE} bytes${form?.dropped ? `, without the ${form.dropped} reads that only earlier builds need` : ''}.${app.installed ? ' Remove the program that starts at power-on first: it lies in the same place.' : ''}`);
-    const ready = !!app.unit && !app.busy && !app.needsRepair && !app.elsewhere && !app.installed && !app.leftOver;
+    const ready = !!app.unit && !app.busy && !app.needsRepair && !app.elsewhere && !app.installed && !app.leftOver && !app.displaced;
     storeButton.disabled = !ready || !m || m.problems.length > 0;
     selectButton.disabled = !app.unit || app.busy || app.program === USER_PROGRAM;
     openStored.disabled = !app.unit || app.busy;
@@ -440,7 +440,7 @@ export function build(app, scope) {
     if (!backup && !app.hasBackup
       && !await confirmDialog({ title: 'Remove without a backup?', text: 'This browser has no backup of the setups, so all eight slots will be empty. If you have the backup file, cancel and use "Remove, with a backup file".', yes: 'Remove', danger: true })) return;
     if (!wasInstalled && !await confirmDialog({ title: 'Put the setups of this file into the unit?', yes: 'Overwrite the setups', danger: true,
-      text: `All eight setups in the unit will be replaced by those of the backup of ${new Date(backup?.time ?? '').toLocaleString('en-GB')}.` })) return;
+      text: `All eight setups in the unit will be replaced by those of the backup of ${new Date(backup?.time ?? '').toLocaleString('en-GB')}.${app.user ? ` Program 5, "${app.user.name || 'without a name'}", stays as it is.` : ''}` })) return;
     const run = (confirmed) => withProgress(wasInstalled ? 'Removing the program' : 'Putting the setups back', false,
       (unit, progress, o) => upload.uninstall(unit, progress, { ...o, confirmed, ...(backup && { backup }) }));
     let r;
@@ -453,7 +453,7 @@ export function build(app, scope) {
     }
     if (!r) return;
     app.installed = false;
-    toast(!wasInstalled ? 'The setups of the file are in the unit.' : r.setupsRestored ? 'Removed. The setups are back.' : 'Removed. The setup slots are empty.');
+    toast(!wasInstalled ? `The setups of the file are in the unit.${r.programKept ? ' Program 5 is as before.' : ''}` : r.setupsRestored ? 'Removed. The setups are back.' : 'Removed. The setup slots are empty.');
     app._emit('notice');
     app._emit('setups');
     app.changed();

@@ -262,10 +262,12 @@ channel is not off.
 Units with the released build 3 can keep one program of your own. It is then program 5, and needs no computer: page `Pr`, Program Change 5
 (counted from 0) or a setup starts it. "Store in the unit" in the DSP lab puts it there, in about 10 seconds:
 
-1. It reads what is in that place, to put it back if something goes wrong.
+1. It reads what is in that place and keeps it in the browser's storage, to put it back if something goes wrong. If the cable or the page fails on
+   the way, the page offers it the next time. It reads the setups too.
 2. It takes the first byte away, so that no program counts as stored, then writes the rest, and the first four bytes last. A transfer that breaks
    off leaves no program, never half of one.
-3. It reads everything back, compares it, and asks the unit whether it takes the program.
+3. It reads everything back, compares it, and asks the unit whether it takes the program. It compares the setups with what
+   they were and puts right what a write with a lost MIDI byte has hit.
 4. It starts it.
 
 - **What it overwrites**: the program stored there before, and preset data of the original firmware (EEPROM 0x180 to 0x3E7). The setups are not
@@ -277,7 +279,7 @@ Units with the released build 3 can keep one program of your own. It is then pro
   has the bytes.
 - **It always comes as it is stored**: the panel's values are not sent to it. What you change later is not kept.
 - **Switching to it takes up to 0.19 s**, against 0.02 s for the others. MIDI that comes meanwhile waits, up to 63 bytes.
-- "Open the stored one" reads it back into the editor, without comments. "Remove it" takes it away.
+- "Open the stored one" reads it back into the editor, without comments and controls. The page gives it a keyboard if it reads the firmware's note slots. "Remove it" takes it away.
 - An upload uses part of this place for half a minute and puts it back. A program that starts at power-on (below) lies over it, so you cannot have both.
 
 ## Starting at power-on
@@ -286,7 +288,7 @@ This is the older way, which also works in earlier builds and for programs that 
 start by itself (marker 0xA3 at EEPROM 0x3F8). The price:
 
 - **The 8 setups are gone from the unit** while it is installed, and so is a stored program 5. The page keeps them in this browser and offers them as a file. Removing the
-  program puts them back.
+  program puts them back. The file can be used later too: a program 5 that you have stored since then stays.
 - **Do not save setups on the unit** meanwhile (STORE, CC 117): each would overwrite 48 bytes of the program.
 - **The starting values of the package are not used at power-on.** The firmware writes the 303 voice's values instead:
 

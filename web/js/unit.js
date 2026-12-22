@@ -227,6 +227,7 @@ export function decodeDisplay(ram, mode, pages = PAGES) {
  *   'stored'     {stored}: the unit has got a good program 5, or has none any more
  *   'foreign'    {foreign}: a program from outside is in the DSP, or no more: somebody has chosen one of the unit's own
  *   'setups'     {slot}: a setup was written, erased or loaded from here
+ *   'stray'      {space, addr}: the unit wrote to a place that nobody named: a MIDI byte of a poke was lost on the way and the rest moved up
  *   'message'    {bytes}: something the unit sent that is not an answer
  *   'closed'     {}
  */
@@ -285,6 +286,9 @@ export class Unit extends EventTarget {
     this._last = { sound: '', display: '' };
     /** The 303's notes that went out and have not been ended: status byte of the note on << 8 | note. @type {Set<number>} */
     this._sounding = new Set();
+    /** Where the last pokes were to go, and how often the unit has written elsewhere ('stray'). @type {string[]} */
+    this._asked = [];
+    this.strays = 0;
     /** The unit's uptime when last read, and when that was. @type {{count: number, at: number} | null} */
     this._uptime = null;
     this._wasLost = false;              // the unit has not answered for a while since then
@@ -447,6 +451,9 @@ export class Unit extends EventTarget {
     } else if (job && reply.op === job.op && job.match(reply)) {
       this._setLink(true);
       this._finish(() => job.resolve(reply));
+    } else if (reply.op === 'poke' && !this._asked.includes(`${reply.space} ${reply.addr}`)) {
+      this.strays++;
+      this._emit('stray', { space: reply.space, addr: reply.addr });
     } // else: a late second answer, or one to a frame of _drumLevel
   }
 
@@ -542,6 +549,7 @@ export class Unit extends EventTarget {
     for (let at = 0; at < all.length; at += wire.MAX_POKE) {
       const part = all.slice(at, at + wire.MAX_POKE);
       const a = addr + at;
+      this._asked = [...this._asked.slice(-15), `${space} ${a}`];
       const reply = await this.request('poke', wire.poke(space, a, part), (r) => r.space === space && r.addr === a,
         { timeout: checked ? Math.max(this.eepromTimeout, CHECK_TIMEOUT) : space === EEPROM ? this.eepromTimeout : this.timeout, ...options });
       if (verify && reply.sum !== wire.sum7(part)) throw new VerifyError(`Address ${a.toString(16)} did not take what was written`);
@@ -949,7 +957,8 @@ export class Unit extends EventTarget {
   }
 }
 
-/** @typedef {import('./setup.js').Setup & {slot: number}} Slot */
+/** newer: a good setup that this unit's build cannot use, and why; for the unit the slot is empty, so ok is false.
+ *  @typedef {import('./setup.js').Setup & {slot: number, newer?: string}} Slot */
 
 /** The eight setups in the unit's EEPROM. Slot 0 is the power-on sound. One operation at a time; they work whatever the MIDI
  *  channels are. */
@@ -975,10 +984,12 @@ export class Setups {
 
   /** @param {number} slot @param {RequestOptions} [options] @returns {Promise<Slot>} */
   async _read(slot, options) {
-    return { slot, ...parseSetup(await this.unit.peek(EEPROM, slot * SLOT_SIZE, SETUP_LENGTH, options)) };
+    const setup = parseSetup(await this.unit.peek(EEPROM, slot * SLOT_SIZE, SETUP_LENGTH, options));
+    const newer = setup.ok ? tooNew(setup, this.unit.features) : null;
+    return { slot, ...setup, ...(newer && { ok: false, newer }) };
   }
 
-  /** What is in every slot (ok false: empty). About half a second. @param {RequestOptions} [options] @returns {Promise<Slot[]>} */
+  /** What is in every slot (ok false: empty, or see Slot). About half a second. @param {RequestOptions} [options] @returns {Promise<Slot[]>} */
   list(options) {
     return this._alone(async () => {
       const out = [];
@@ -1023,7 +1034,8 @@ export class Setups {
   load(slot, { show = true } = {}) {
     Setups.check(slot);
     return this._alone(async () => {
-      if (!(await this._read(slot)).ok) throw new Error(`Setup ${slot} is empty`);
+      const { ok, newer } = await this._read(slot);
+      if (!ok) throw new Error(newer ? `This unit cannot use setup ${slot}. ${newer}` : `Setup ${slot} is empty`);
       await this._do(J_LOAD, slot, show);
       this.unit._changes++;
       const sound = await this.unit.readSound();
@@ -1042,12 +1054,12 @@ export class Setups {
     });
   }
 
-  /** The setup's bytes, for a file: marker, values, checksum. @param {number} slot @returns {Promise<Uint8Array>} */
+  /** The setup's bytes, for a file: marker, values, checksum. Also of one that only a later build can use. @param {number} slot @returns {Promise<Uint8Array>} */
   export(slot) {
     Setups.check(slot);
     return this._alone(async () => {
       const s = await this._read(slot);
-      if (!s.ok) throw new Error(`Setup ${slot} is empty`);
+      if (!s.ok && !s.newer) throw new Error(`Setup ${slot} is empty`);
       return s.bytes;
     });
   }
@@ -1062,12 +1074,14 @@ export class Setups {
     if (why) throw new Error(`This unit cannot use the setup. ${why}`);
     return this._alone(async () => {
       await this._idle();
+      const { strays } = this.unit;
       await this.unit.poke(EEPROM, at, [0]);
       await this.unit.poke(EEPROM, at + 1, setup.bytes.slice(1));
       await this.unit.poke(EEPROM, at, setup.bytes.slice(0, 1));
       const stored = await this._read(slot);
       if (!stored.ok || stored.bytes.some((b, i) => b !== setup.bytes[i])) throw new VerifyError(`Setup ${slot} was not stored`);
       await this._look(slot);
+      if (this.unit.strays !== strays) throw new VerifyError(`Setup ${slot} is stored, but a MIDI byte was lost on the way and the unit wrote to a wrong place too: look at the other setups`);
       return stored;
     });
   }

@@ -882,6 +882,55 @@ tests['unit: setups on the fake port'] = async () => {
   same((await unit.setups.list()).map((s) => s.ok), [false, true, false, false, false, false, false, false], 'erased');
 };
 
+tests['unit: a setup for a later build is told apart, and not loaded'] = async () => {
+  for (const [n, why] of [[3, '808 kit'], [4, 'program 5']]) {
+    const port = new FakePort();
+    const unit = new Unit(port, fast);
+    port.eeprom.set(unhex(V.setups.slots[n].bytes), SLOT_SIZE);
+    await unit.ping();
+    const x = (await unit.setups.list())[1];
+    ok(!x.ok && x.newer?.includes(why), `${x.ok} ${x.newer}`);
+    const e = await fails(() => unit.setups.load(1), Error, why);
+    ok(e.message.includes(why), e.message);
+    same(port.log.filter((m) => m.bytes[7] === 2).length, 0, 'nothing written');
+    same(hex(await unit.setups.export(1)), V.setups.slots[n].bytes, 'it can be saved as a file');
+    unit.close();
+    const able = new FakePort({ flags: 15 });
+    able.eeprom.set(unhex(V.setups.slots[n].bytes), SLOT_SIZE);
+    const later = new Unit(able, fast);
+    await later.ping();
+    ok((await later.setups.list())[1].ok, 'good for the build that can');
+    later.close();
+  }
+};
+
+tests['unit: a write that goes astray is told'] = async () => {
+  const port = new FakePort();
+  const unit = new Unit(port, fast);
+  const strays = [];
+  unit.addEventListener('stray', (e) => strays.push(e.detail));
+  const send = port.send.bind(port);
+  let lose = 9;                                           // the place of a0 in the frame
+  port.send = (b) => {
+    if (lose && b[7] === 2 && b[9] === 0x31) {
+      const at = lose;
+      lose = 0;
+      return send(Array.from(b).filter((_, i) => i !== at));
+    }
+    return send(b);
+  };
+  const bytes = unhex(V.setups.slots[0].bytes);
+  await fails(() => unit.setups.import(1, bytes), VerifyError, 'told');
+  same([strays.length, hex(port.eeprom.slice(48, 88))], [1, hex(bytes)], 'and it is stored');
+  // a late second answer is none
+  port.latency = 35;
+  await unit.poke(SPACE.EEPROM, 0x60, [1]);
+  await unit.poke(SPACE.EEPROM, 0x64, [1]);
+  await sleep(100);
+  same(strays.length, 1, 'no more');
+  unit.close();
+};
+
 // ---- unit.js on the firmware ------------------------------------------------------------------------------------------
 async function demo() {
   const port = createDemoPort({ persist: false });

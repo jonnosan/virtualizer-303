@@ -255,7 +255,7 @@ LDOPEN  = 0x06                          ; a program load by SysEx is open (ops 0
 SNDOK   = 0x07                          ; the sound's RAM (VALS, O2WAVE ...) holds the defaults or a setup
 KEYCODE = 0x21                          ; the key code read by the last scan, 0 = none
 KEYNEW  = 0x22                          ; a new press, set once per press, cleared by key_get
-UFLAGS  = 0x23                          ; five more bits:
+UFLAGS  = 0x23                          ; eight more bits:
 SAVER   = 0x18                          ; the digits show the steps (show_poll): no page or message is on show
 P5OK    = 0x19                          ; the EEPROM holds a good program 5
 POINT   = 0x1A                          ; disp_number lights the left digit's point

@@ -79,8 +79,8 @@ from earlier builds named b3](MANUAL.md#which-build-is-it)).
 unit, as the table says. Since then the routines that drive the board (tick, keys, wheel, serial port, EEPROM, DSP load) were
 written anew, some faults were fixed, the display was changed, the big 606 kit got a clap in place of its compressor, programs 1
 and 3 a choice of kit, and ways to load a DSP program by SysEx and to store one were added. The other four
-DSP programs are the same, byte for byte. The new 606 kit was played on the unit under build 2, loaded into the DSP by SysEx: all 16 hits
-within 1.4 dB of the simulation. Reports are welcome.
+DSP programs are the same, byte for byte. The new 606 kit was played on the unit under build 2, written into the EEPROM by SysEx
+and loaded into the DSP from there: all 16 hits within 1.4 dB of the simulation. Reports are welcome.
 
 | Tested with build 2 | How |
 |---|---|

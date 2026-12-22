@@ -86,6 +86,12 @@ def sent(page):
     return page.evaluate('() => window.sent.splice(0)')
 
 
+def until_last(page, cc, param):
+    """Wait until the last value that went out for a drum control is the one its knob shows. (The Unit adds pans after requests of its own.)"""
+    until(page, f'''(() => {{ const last = window.sent.filter((m) => m[1] === 0xB9 && m[2] === {cc}).at(-1);
+      return last && last[3] === Number(document.querySelector('[data-param="{param}"] [role=slider]').getAttribute('aria-valuenow')); }})()''')
+
+
 def program(page, n):
     page.evaluate('n => virtualizer.setProgram(n)', n)
     until(page, f'virtualizer.program === {n}')
@@ -270,11 +276,12 @@ def test_drums(page):
         pad.click()
     page.keyboard.press('a')
     page.wait_for_timeout(150)
+    until(page, 'window.sent.filter((m) => m[1] === 0x99).length >= 12')
     hits = [m[2] for m in sent(page) if m[1] == 0x99]
     assert hits == [36, 38, 39, 42, 46, 56, 41, 45, 48, 75, 37, 36], hits
     for (id_, cc) in (('kick.level', 20), ('kick.drop', 23), ('clap.tone', 47), ('toms.decay', 54)):
         drag(page, knob(page, f'808.{id_}'), 0, 30)
-        page.wait_for_timeout(300)
+        until_last(page, cc, f'808.{id_}')
         last = [m for m in sent(page) if m[1] == 0xB9 and m[2] == cc][-1]     # the Unit also puts pans back that its requests spoil
         assert last[3] == int(knob(page, f'808.{id_}').get_attribute('aria-valuenow')) < 64, (id_, last)
     track = knob(page, '808.snare.pan')
@@ -284,12 +291,11 @@ def test_drums(page):
     page.mouse.down()
     page.mouse.move(box['x'] + box['width'] * 0.98, box['y'] + 10, steps=8)
     page.mouse.up()
-    page.wait_for_timeout(500)
+    until_last(page, 71, '808.snare.pan')
     last = [m for m in sent(page) if m[1] == 0xB9 and m[2] == 71][-1]
     assert last[3] >= 122 and text(page, '[data-param="808.snare.pan"] .lane-value').startswith('R '), last
     track.dblclick()
-    page.wait_for_timeout(500)
-    assert track.get_attribute('aria-valuenow') == '52'
+    until(page, "document.querySelector('[data-param=\"808.snare.pan\"] [role=slider]').getAttribute('aria-valuenow') === '52'")
     page.click('text=Reset the kit')
     until(page, "virtualizer.value('808.kick.level') === 64")
     # the max 606: its accent zone, its clap and its bus
@@ -300,24 +306,23 @@ def test_drums(page):
     sent(page)
     pad.click(position={'x': 20, 'y': 10})
     pad.click(position={'x': 20, 'y': 66})
-    page.wait_for_timeout(100)
+    until(page, 'window.sent.filter((m) => m[1] === 0x99).length >= 2')
     assert [m[3] >= 112 for m in sent(page) if m[1] == 0x99] == [False, True]
     drag(page, knob(page, 'max606.kit.drive'), 0, -40)
-    page.wait_for_timeout(500)
-    assert page.evaluate("virtualizer.sound.values['max606.kit.drive']") > 64
+    until(page, "virtualizer.sound.values['max606.kit.drive'] > 64")
     sent(page)
     page.click('.pad[data-voice=clap]', position={'x': 20, 'y': 10})
-    page.wait_for_timeout(100)
+    until(page, 'window.sent.some((m) => m[1] === 0x99)')
     assert [m[2] for m in sent(page) if m[1] == 0x99] == [39]
     for (id_, cc) in (('clap.level', 57), ('clap.decay', 59)):
         drag(page, knob(page, f'max606.{id_}'), 0, 30)
-        page.wait_for_timeout(300)
+        until_last(page, cc, f'max606.{id_}')
         assert [m for m in sent(page) if m[1] == 0xB9][-1][2] == cc
     pan = knob(page, 'max606.clap.pan')
     assert pan.get_attribute('aria-valuenow') == '76'
     pan.focus()
     page.keyboard.press('Home')
-    page.wait_for_timeout(200)
+    until_last(page, 77, 'max606.clap.pan')
     assert sent(page)[-1][1:] == [0xB9, 77, 0]
     program(page, 3)
     page.wait_for_selector('.pads[class~="606"]')
@@ -557,6 +562,14 @@ def test_lab_install(page):
     page.click('text=Switch the demo unit off and on')
     page.wait_for_timeout(2500)
     assert 'DSP lab: Saw synth' in text(page, '.bar-program')
+    # a unit that has just started has its own program for a moment, and may be asked just then
+    page.wait_for_timeout(4000)
+    page.evaluate("() => { const { unit } = virtualizer; unit.restarted(); unit.foreign = false; unit._emit('foreign', { foreign: false }); }")
+    page.wait_for_timeout(5000)
+    assert 'DSP lab: Saw synth' in text(page, '.bar-program') and page.evaluate('virtualizer.unit.foreign')
+    # but somebody who chooses program 0 right after the start is believed, a little later
+    page.evaluate('() => { virtualizer.unit.restarted(); virtualizer.unit.port.send([0xC0, 0]); }')
+    until(page, '!virtualizer.lab', 15)
     page.reload()
     page.wait_for_selector('.welcome')
     start_demo(page)
@@ -870,6 +883,7 @@ def test_store(page):
     page.click('.lab-side >> text=Open the stored one')
     until(page, "document.querySelector('.lab-name').value === 'Saw!'")
     until(page, "!document.querySelector('.findings .error')")
+    assert 'MIDI notes and the unit' in text(page, '.lab-summary')          # the page works out the note slots
     page.select_option('[aria-label="Example programs"]', 'template.json')
     until(page, "!['Saw!', 'Untitled'].includes(document.querySelector('.lab-name').value)")
     store(page)
@@ -927,6 +941,33 @@ def test_store_breaks_off(page):
     until(page, 'virtualizer.user === null && !virtualizer.busy')
     page.evaluate('() => { window.lost = false; }')
     assert ram(page, 0x23) & 2 == 0
+    # the one before is kept, over a reload too, and comes back
+    assert 'kept in this browser' in toast(page)
+    page.wait_for_selector('.notice.bad >> text=/The program that was there before, "SAW SYNT", is still in this browser/')
+    assert page.is_disabled('.lab-side >> text=Store in the unit')
+    page.on('dialog', lambda d: d.accept())
+    page.reload()
+    page.wait_for_selector('.welcome')
+    start_demo(page)
+    path = save_file(page, lambda: page.click('.notice.bad >> text=Save it as a file'))
+    assert json.loads(path.read_text())['midi']['pitch'] == ['0x10']
+    page.click('.notice.bad >> text=Put it back')
+    until(page, "!virtualizer.busy && !virtualizer.displaced && virtualizer.user?.name === 'SAW SYNT'", 60)
+    assert page.evaluate('virtualizer.unit.peek(2, 0x180, 616).then((b) => [...b])') == before
+    assert not page.is_visible('.notice.bad')
+    # the page goes away in the middle; this time it is forgotten
+    tab(page, 'lab')
+    until(page, "!['', 'Untitled'].includes(document.querySelector('.lab-name').value)")
+    store(page)
+    page.wait_for_selector('dialog >> text=Writing the program', timeout=20000)
+    page.wait_for_timeout(1000)
+    page.reload()
+    page.wait_for_selector('.welcome')
+    start_demo(page)
+    page.click('.notice.bad >> text=Forget it')
+    yes(page, 'Forget')
+    until(page, '!virtualizer.displaced')
+    assert not page.is_visible('.notice.bad')
 
 
 EARLY = ROOT / 'tests/data/firmware-3.03-b3-early.bin'
@@ -975,6 +1016,10 @@ def test_early_build(page):
         page.set_input_files('[data-slot="2"] input[type=file]', path)
         until(page, f"document.querySelector('#toast').textContent.includes('{why}')")
     assert not page.locator('[data-slot="2"].used').count()
+    # one that a later build left in the unit
+    page.evaluate('(b) => virtualizer.unit.poke(2, 48 * 3, b).then(() => virtualizer._emit("setups"))', list(bytes.fromhex(vectors[4]['bytes'])))
+    page.wait_for_selector('[data-slot="3"] >> text=/takes the slot for empty.*program 5/')
+    assert not page.locator('[data-slot="3"] button:text-is("Load")').count()
     # the lab: no program 5, the warning about lost writes, and an upload
     tab(page, 'lab')
     saw_synth(page)
@@ -1167,6 +1212,26 @@ def test_lab_remove_breaks_off(page):
     # the file works at any time
     page.wait_for_timeout(300)
     page.evaluate('virtualizer.unit.setups.erase(2)')
+    page.set_input_files('.lab-side section:last-child input[type=file] >> nth=1', backup)
+    yes(page, 'Overwrite the setups')
+    until(page, "!virtualizer.busy && document.querySelector('#toast').textContent.includes('of the file are in the unit')", 60)
+    assert eeprom(page) == before
+    # but a program 5 that was stored since then stays
+    page.select_option('[aria-label="Example programs"]', 'template.json')
+    until(page, "document.querySelector('.lab-name').value !== 'Saw synth'")
+    store(page)
+    until(page, "document.querySelector('#toast').textContent.includes('is stored and runs as program 5')", 60)
+    until(page, '!virtualizer.busy')
+    five = page.evaluate('virtualizer.unit.peek(2, 0x180, 616).then((b) => [...b])')
+    page.evaluate('virtualizer.unit.setups.erase(2)')
+    page.set_input_files('.lab-side section:last-child input[type=file] >> nth=1', backup)
+    page.wait_for_selector('dialog >> text=stays as it is')
+    yes(page, 'Overwrite the setups')
+    until(page, "!virtualizer.busy && document.querySelector('#toast').textContent.includes('Program 5 is as before')", 60)
+    assert eeprom(page)[:0x180] == before[:0x180] and page.evaluate('virtualizer.unit.peek(2, 0x180, 616).then((b) => [...b])') == five
+    page.click('.lab-side >> text=Remove it')
+    yes(page, 'Remove')
+    until(page, 'virtualizer.user === null && !virtualizer.busy')
     page.set_input_files('.lab-side section:last-child input[type=file] >> nth=1', backup)
     yes(page, 'Overwrite the setups')
     until(page, "!virtualizer.busy && document.querySelector('#toast').textContent.includes('of the file are in the unit')", 60)
