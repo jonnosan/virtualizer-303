@@ -608,6 +608,8 @@ a real unit with one program and three sets of values.
   meanwhile waits, up to 63 bytes, and is played after it; if more comes, [some is lost](#known-limits). A running sequencer keeps its place in the
   bar with MIDI clock, but one or two steps are not heard; on the internal tempo
   the steps due meanwhile follow right after it.
+- **Storing one disturbs the timing of a running sequencer**, heard on a real unit: every four bytes keep the firmware busy for
+  up to 45 ms, and a whole program is about 150 such writes. Stop the sequencer first if it matters. It is right again afterwards.
 - **It is stored over preset data of the original firmware**: [back that up first](INSTALL.md#1-back-up-the-unit).
 - A wrong DSP program can make loud noise. Turn your monitors down.
 
@@ -959,6 +961,8 @@ Waiting for each answer, this takes about 1.3 s.
   status byte again; a note whose note-off was among them sounds on until the next note-off for it or CC 123.
 - **Saving** takes about 0.3 s and **loading** 30-50 ms, longer under dense MIDI and with program 5. A CC sent in that time can end up in the
   setup, or be overwritten by it. If several requests arrive meanwhile, only the last one is done.
+- **Storing a program of your own** while the sequencer runs makes its timing uneven until the transfer is over
+  ([more](#a-program-of-your-own)).
 - **Very dense MIDI**: while 8 or more bytes are waiting the digits pause, and from 24 the LFOs and the lights too, to leave
   more time for the notes. A MIDI line full of drum hits can still be too much for program 2. Measured in the emulator, with random hits
   over all notes of [the table](#notes) and three bytes a hit: nothing was lost at 80 % of a full line, about 1 % of the bytes at 90 %
