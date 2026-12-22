@@ -1,0 +1,404 @@
+/**
+ * Every control of firmware 3.03: its CC, range, default, what its values mean and where its current value can be read.
+ * The tests hold all of it to the firmware (tests/core/make_vectors.py). @module params
+ */
+import { DRUM_NOTES } from './patterns.js';
+
+export * from './patterns.js';
+
+/** The DSP's sample rate, Hz. */
+export const RATE = 46875;
+
+/**
+ * @typedef {object} Program
+ * @property {number} number the MIDI program number, from 0
+ * @property {string} name
+ * @property {string} left what OUT L carries
+ * @property {string} right what OUT R carries
+ * @property {'606' | '808' | 'max606' | null} kit
+ * @property {boolean} bass whether it has the 303 voice
+ */
+/** @type {ReadonlyArray<Program>} */
+export const PROGRAMS = Object.freeze([
+  { number: 0, name: '303', left: 'Full 303', right: 'Second oscillator', kit: null, bass: true },
+  { number: 1, name: '303 saw + 606', left: '303, saw', right: '606 kit', kit: '606', bass: true },
+  { number: 2, name: '808', left: '808 kit, left', right: '808 kit, right', kit: '808', bass: false },
+  { number: 3, name: '303 square + 606', left: '303, square', right: '606 kit', kit: '606', bass: true },
+  { number: 4, name: 'Max 606', left: 'Max 606 kit, left', right: 'Max 606 kit, right', kit: 'max606', bass: false },
+]);
+
+/** The notes a program plays on the drum channel. @param {number} program
+ *  @returns {Record<string, number[]>} voice -> its notes; empty in program 0 */
+export const drumNotes = (program) => DRUM_NOTES[PROGRAMS[program].kit ?? ''] ?? {};
+
+// ---- the firmware's curves -------------------------------------------------------------------------------------------
+
+const exp = (v, lo, hi) => lo * (hi / lo) ** (v / 127);
+
+/** What a CC value means, as numbers. The drum controls move in steps of two. */
+export const curves = Object.freeze({
+  cutoffHz: (v) => exp(v, 40, 8000),
+  /** the ladder's feedback; the filter rings by itself from about 4.2 */
+  feedback: (v) => 6 * v / 127,
+  /** envelope and accent depth (1 = 4 octaves), accent level, delay level */
+  depth: (v) => v / 127,
+  /** time constant: the time to fall to 37 % */
+  decayMs: (v) => exp(v, 30, 4000),
+  /** time constant: the time for 63 % of the way. 0 jumps */
+  glideMs: (v) => (v ? exp(v, 5, 1000) : 0),
+  /** oscillator level into the filter */
+  level: (v) => v / 127,
+  /** 0 is one sample */
+  delayMs: (v) => (v ? exp(v, 5, 1500) : 1000 / RATE),
+  delayFeedback: (v) => 0.9 * v / 127,
+  /** the whole milliseconds a 16th lasts (62.5 is 62) */
+  stepMs: (v) => Math.ceil(15000 / (60 + 180 * v / 127) - 0.5),
+  /** 0-95 only */
+  lfoHz: (v) => 0.05 * 400 ** (v / 95),
+  drumLevel: (v) => 4 ** (((v & 0x7E) - 64) / 64),
+  drumTune: (v) => 2 ** (((v & 0x7E) - 64) / 64),
+  drumDecay: (v) => 4 ** (((v & 0x7E) - 64) / 64),
+  /** the gain of the left and of the right side */
+  pan: (v) => [127 - v, v].map((x) => (x >= 63 ? 1 : x / 64)),
+});
+
+// ---- formatters ------------------------------------------------------------------------------------------------------
+
+const signed = (x, digits) => {
+  const t = Math.abs(x).toFixed(digits);
+  return (Number(t) === 0 ? '' : x < 0 ? '-' : '+') + t;
+};
+/** @param {number} x */
+export const fmtHz = (x) => (x >= 1000 ? `${(x / 1000).toFixed(2)} kHz` : `${x.toFixed(x >= 100 ? 0 : x >= 10 ? 1 : 2)} Hz`);
+/** @param {number} x */
+export const fmtMs = (x) => (x >= 1000 ? `${(x / 1000).toFixed(2)} s` : `${x.toFixed(x >= 10 ? 0 : 1)} ms`);
+/** An amplitude in dB; 0 is silent. @param {number} x */
+export const fmtDb = (x) => (x > 0 ? `${signed(20 * Math.log10(x), 1)} dB` : 'silent');
+const fmtPercent = (x) => `${Math.round(100 * x)} %`;
+const fmtFactor = (x) => `x${x.toFixed(2)}`;
+const fmtOctaves = (x) => `${(4 * x).toFixed(1)} oct`;
+
+/** C, or the side and how far the other one has faded in percent. @param {number} v 0 left, 64 centre, 127 right */
+export function fmtPan(v) {
+  const [l, r] = curves.pan(v);
+  return l === r ? 'C' : l > r ? `L ${Math.round(100 * (1 - r))}` : `R ${Math.round(100 * (1 - l))}`;
+}
+
+// ---- values with names -----------------------------------------------------------------------------------------------
+
+/** @typedef {{from: number, to: number, label: string}} Option the CC values from..to all mean label; send `from` */
+
+/** Names spread as the firmware does: value v has name number (v x mul) >> 8. @param {string[]} labels @param {number} mul
+ *  @returns {Option[]} */
+function spread(labels, mul) {
+  const first = (i) => Math.ceil(256 * i / mul);
+  return labels.map((label, i) => ({ from: first(i), to: Math.min(127, first(i + 1) - 1), label }));
+}
+
+export const LFO_SHAPES = Object.freeze(spread(['Triangle', 'Saw up', 'Saw down', 'Square', 'Random'], 10));
+
+/** label, programs, the CC it moves (on the 303's channel up to 'Delay level', then on the drum channel) */
+const TARGETS = [
+  ['Cutoff', [0, 1, 3], 70], ['Resonance', [0, 1, 3], 71], ['Envelope depth', [0, 1, 3], 72], ['Filter decay', [0, 1, 3], 73],
+  ['Drive', [0, 1, 3], 81], ['Delay time', [0], 74], ['Delay level', [0], 86],
+  ['Kick decay', [1, 2, 3, 4], 22], ['Snare decay', [1, 2, 3, 4], 26], ['Closed hat decay', [1, 2, 3, 4], 29],
+  ['Open hat decay', [1, 2, 3, 4], 31], ['Clap / low tom decay', [2, 4], 48], ['Cowbell / high tom decay', [2, 4], 51],
+  ['Toms, claves, rim decay', [2], 54],
+];
+/** What an LFO can move: programs: where that does something, channel and cc: the control it moves. */
+export const LFO_TARGETS = Object.freeze(spread(TARGETS.map((t) => t[0]), 28).map((o, i) =>
+  ({ ...o, programs: TARGETS[i][1], channel: i < 7 ? '303' : 'drum', cc: TARGETS[i][2] })));
+
+/** LFO speeds from 96 up: the length of one cycle, also in 16th steps. */
+export const LFO_SYNC = Object.freeze(['8 bars', '4 bars', '2 bars', '1 bar', '1/2', '1/4', '1/8', '1/16']
+  .map((label, i) => ({ from: 96 + 4 * i, to: 99 + 4 * i, label, sixteenths: 128 >> i })));
+
+/** What CC 114 ties the delay time to, also in 16th steps (0: free). */
+export const DELAY_SYNC = Object.freeze(spread(['Free', '1/32', '1/16', '1/8 triplet', '1/16 dotted', '1/8', '1/4 triplet',
+  '1/8 dotted', '1/4'], 18).map((o, i) => ({ ...o, sixteenths: [0, 3, 6, 8, 9, 12, 16, 18, 24][i] / 6 })));
+
+/** @param {string} off @param {string} on @param {number} [threshold] the lowest value that means on @returns {Option[]} */
+const twoWay = (off, on, threshold = 64) =>
+  [{ from: 0, to: threshold - 1, label: off }, { from: threshold, to: 127, label: on }];
+
+/** The option a CC value means. @template {Option} T @param {ReadonlyArray<T>} options @param {number} v */
+export const optionOf = (options, v) => options.find((o) => v >= o.from && v <= o.to) ?? options[0];
+
+// ---- the table -------------------------------------------------------------------------------------------------------
+
+/**
+ * @typedef {object} Param
+ * @property {string} id
+ * @property {string} label
+ * @property {string} group one of GROUPS
+ * @property {'range' | 'select' | 'switch' | 'action' | 'program' | 'setting'} kind
+ *   range: a knob. select, switch: see options (a switch has two). action: sending it does something, it has no value to show.
+ *   program: a Program Change. setting: an EEPROM byte (Unit.setChannel).
+ * @property {number | null} cc
+ * @property {'303' | 'drum'} channel
+ * @property {number} min the range worth sending, as CC values
+ * @property {number} max
+ * @property {number | null} default what the unit starts with (drum controls: after every program change). null: an action, or
+ *   as stored in the unit
+ * @property {number | null} centre the middle of a two-sided control, else null
+ * @property {(v: number) => string} format a CC value in words
+ * @property {number | null} addr the byte of the 8051's RAM that holds the current value; null: it cannot be read back
+ * @property {(byte: number) => number} fromRam that byte as a CC value (where several mean the same, the lowest)
+ * @property {ReadonlyArray<number>} programs the programs where it does something
+ * @property {string} help one line
+ * @property {ReadonlyArray<Option>} [options]
+ * @property {string} [page] its page's label on the unit's display
+ * @property {string} [voice] the drum voice it belongs to
+ * @property {string} [kit] '606', '808' or 'max606'
+ * @property {number} [eeprom] where a setting is stored
+ */
+
+const VOICE303 = [0, 1, 3];
+const ALL = [0, 1, 2, 3, 4];
+const DRUMS = [1, 2, 3, 4];
+
+/** @param {object} p @returns {Param} */
+function param(p) {
+  const options = p.options;
+  const words = options ? { kind: options.length === 2 ? 'switch' : 'select', format: (v) => optionOf(options, v).label } : {};
+  return Object.freeze({
+    kind: 'range', cc: null, channel: '303', min: 0, max: 127, default: 0, centre: null, format: String, addr: null,
+    fromRam: (b) => b, programs: ALL, help: '', ...words, ...p,
+  });
+}
+
+const c = curves;
+
+/** Controls whose RAM byte is the CC value itself. CC, id, label, page or null, default, format, help, more */
+const plain = (group, rows) => rows.map(([cc, id, label, page, def, format, help, more]) => param({
+  cc, id, label, group, default: def, help, addr: cc - 70 + 0x24, programs: VOICE303, ...(page && { page }), ...(format && { format }),
+  ...more,
+}));
+
+const P0 = { programs: [0] };
+const atOnce = (v) => (v ? fmtMs(c.glideMs(v)) : 'at once');
+
+const SOUND_303 = [
+  ...plain('Filter', [
+    [70, 'cutoff', 'Cutoff', 'CU', 50, (v) => fmtHz(c.cutoffHz(v)), 'Filter cutoff frequency.'],
+    [71, 'resonance', 'Resonance', 'rE', 60, (v) => fmtPercent(c.depth(v)),
+      'From about 70 % the filter rings by itself, depending on the cutoff.'],
+    [72, 'envDepth', 'Envelope depth', 'En', 70, (v) => fmtOctaves(c.depth(v)), 'How far each note opens the filter.'],
+    [73, 'filterDecay', 'Filter decay', 'dE', 60, (v) => fmtMs(c.decayMs(v)), 'The time the filter takes to fall to 37 % again.'],
+  ]),
+  ...plain('Accent', [
+    [83, 'accentDepth', 'Accent depth', 'AC', 40, (v) => fmtOctaves(c.depth(v)), 'How far an accent opens the filter.'],
+    [80, 'accentLevel', 'Accent level', null, 50, (v) => fmtFactor(1 + c.depth(v)), 'How much louder an accent gets.'],
+    [85, 'accentCharge', 'Accent build-up', null, 95, atOnce, 'How fast the accent builds up over accented notes in a row.'],
+    [84, 'accentDischarge', 'Accent fall', null, 105, atOnce, 'How fast the accent falls back.'],
+  ]),
+  ...plain('Oscillator', [
+    [76, 'waveform', 'Waveform', 'UA', 0, null, 'Programs 1 and 3 have a fixed waveform.',
+      { ...P0, options: twoWay('Saw', 'Square', 1) }],
+    [77, 'slide', 'Slide time', 'SL', 60, (v) => (v ? fmtMs(c.glideMs(v)) : 'jump'),
+      'The glide between overlapping notes: the time for 63 % of the way.'],
+    [78, 'oscLevel', 'Level into filter', 'LE', 100, (v) => fmtDb(c.level(v)), 'A higher level drives the filter harder.'],
+  ]),
+  ...plain('Output', [
+    [79, 'ampDecay', 'Volume decay', null, 110, (v) => fmtMs(c.decayMs(v)), 'The time a held note takes to fade to 37 %.'],
+    [81, 'drive', 'Drive', 'dr', 8, (v) => fmtDb(v / 8), 'Gain into hard clipping after the filter. 0 is silent, 8 changes nothing.'],
+    [82, 'outputLevel', 'Output level', null, 127, (v) => fmtDb(v / 127), 'Level of OUT L, after everything else.'],
+  ]),
+  ...plain('Delay', [
+    [74, 'delayTime', 'Delay time', 'dt', 70, (v) => (v ? fmtMs(c.delayMs(v)) : 'none'),
+      'No effect while the delay is tied to the tempo.', P0],
+    [114, 'delaySync', 'Delay sync', 'dS', 0, null, 'Ties the delay time to the tempo.',
+      { ...P0, options: DELAY_SYNC, addr: 0xC6, fromRam: (b) => (DELAY_SYNC[b] ?? DELAY_SYNC[0]).from }],
+    [75, 'delayFeedback', 'Delay feedback', 'Fb', 40, (v) => fmtPercent(c.delayFeedback(v)), 'How much of each echo comes back.', P0],
+    [86, 'delayLevel', 'Delay level', 'dL', 0, (v) => (v ? fmtPercent(c.depth(v)) : 'off'), 'Level of the echoes.', P0],
+  ]),
+  ...plain('Second oscillator', [
+    [89, 'osc2Wave', 'Waveform', 'SU', 127, null, 'The second oscillator follows the 303 at a fixed interval.',
+      { ...P0, options: twoWay('Saw', 'Square'), addr: 0x7A, fromRam: (b) => (b ? 127 : 0) }],
+    [90, 'osc2Semitones', 'Interval', 'SE', 52, (v) => `${signed(Math.max(-24, Math.min(24, v - 64)), 0)} st`,
+      'Semitones above or below the 303.', { ...P0, min: 40, max: 88, centre: 64, addr: 0x7B, fromRam: (b) => b + 40 }],
+    [94, 'osc2Detune', 'Detune', 'Sd', 64, (v) => `${signed(Math.max(-50, Math.min(50, v - 64)), 0)} cents`,
+      'Fine tuning against the 303.', { ...P0, min: 14, max: 114, centre: 64, addr: 0x7C, fromRam: (b) => b + 14 }],
+    [92, 'osc2Level', 'Level on OUT R', 'So', 0, (v) => fmtDb(v / 127),
+      'By itself on the right output, past the filter. Raise it carefully: it is loud.', { ...P0, addr: 0x7D }],
+    [95, 'osc2Mix', 'Level into filter', 'SF', 0, (v) => fmtDb(c.level(v)),
+      'Into the filter beside the first oscillator, so it comes out of OUT L.', { ...P0, addr: 0x7E }],
+  ]),
+  ...plain('Live input', [
+    [87, 'inputLevel', 'Live input', 'In', 0, (v) => fmtDb(v / 128), 'IN L into the filter. Every program change sets it to 0.',
+      { ...P0, addr: 0x7F }],
+    [88, 'fxMode', 'FX mode', 'Fh', 0, null, 'The input alone through filter, drive and delay, without playing notes.',
+      { ...P0, options: twoWay('Off', 'On'), addr: 0x0A, fromRam: (b) => (b & 0x80 ? 127 : 0) }],
+  ]),
+];
+
+const pattern = (v) => String(v & 7);
+const random = (v) => (v ? `#${v}` : 'built-in');
+
+/** The tempo CC nearest to a 16th of that many ms. @param {number} ms */
+const tempoCC = (ms) => Math.max(0, Math.min(127, Math.round((15000 / Math.max(ms, 1) - 60) * 127 / 180)));
+
+const SEQUENCER = plain('Sequencer', [
+  [104, 'run', 'Run', null, 0, null, 'Starts from step 1, or stops.',
+    { programs: ALL, options: twoWay('Stopped', 'Running'), addr: 0x0B, fromRam: (b) => (b & 1 ? 127 : 0) }],
+  [105, 'tempo', 'Tempo', 'tE', 46, (v) => `${(15000 / c.stepMs(v)).toFixed(1)} BPM`,
+    'A MIDI clock at the unit takes over whenever it arrives.', { programs: ALL, addr: 0x12, fromRam: tempoCC }],
+  [102, 'bassPattern', 'Bass pattern', 'bP', 0, pattern, 'One of the eight built-in patterns; ends a random one.',
+    { max: 7, addr: 0x0A, fromRam: (b) => b >> 4 & 7 }],
+  [115, 'bassRandom', 'Random bass', null, 0, random, 'A numbered random pattern, 1-127; 0 goes back to the built-in one.',
+    { addr: 0xC4 }],
+  [103, 'drumPattern', 'Drum pattern', 'dP', 0, pattern, 'One of the eight built-in patterns; ends a random one.',
+    { programs: DRUMS, max: 7, addr: 0x0B, fromRam: (b) => b >> 4 & 7 }],
+  [116, 'drumRandom', 'Random drums', null, 0, random, 'A numbered random pattern, 1-127; 0 goes back to the built-in one.',
+    { programs: DRUMS, addr: 0xC5 }],
+]);
+
+/** @param {number} n 1 or 2 @param {number} cc its first CC @param {number} at its first RAM byte */
+const lfo = (n, cc, at) => plain(`LFO ${n}`, [
+  [cc + 3, `lfo${n}Target`, 'Target', null, 0, null, 'What it moves, around the value you set there.',
+    { programs: ALL, options: LFO_TARGETS, addr: at, fromRam: (b) => (LFO_TARGETS[b >> 4] ?? LFO_TARGETS[0]).from }],
+  [cc, `lfo${n}Shape`, 'Shape', null, 0, null, 'Random takes a new value every cycle.',
+    { programs: ALL, options: LFO_SHAPES, addr: at, fromRam: (b) => (LFO_SHAPES[b & 15] ?? LFO_SHAPES[0]).from }],
+  [cc + 1, `lfo${n}Speed`, 'Speed', null, 48, (v) => (v < 96 ? fmtHz(c.lfoHz(v)) : optionOf(LFO_SYNC, v).label),
+    'Free up to 95; from 96 on one cycle lasts 8 bars down to a 16th, in tempo.', { programs: ALL, addr: at + 1, fromRam: (b) => b ^ 48 }],
+  [cc + 2, `lfo${n}Depth`, 'Depth', null, 0, (v) => (v ? `+/- ${v}` : 'off'), 'How far it moves the target each way.',
+    { programs: ALL, addr: at + 2 }],
+]);
+
+const SETUPS = [
+  { cc: 117, id: 'saveSetup', label: 'Save setup', max: 7, page: 'rc', format: pattern, help: 'Overwrites the slot. Slot 0 is the power-on sound.' },
+  { cc: 118, id: 'loadSetup', label: 'Load setup', max: 7, page: 'rc', format: pattern, help: 'An empty slot changes nothing.' },
+  { cc: 123, id: 'allNotesOff', label: 'All notes off', format: () => '', help: 'Ends the held note; the sequencer runs on.' },
+].map((p) => param({ kind: 'action', group: 'Setups', default: null, ...p }));
+
+const channelName = (v) => (v ? String(v) : 'off');
+const UNIT = [
+  { id: 'program', label: 'Program', kind: 'program', max: 4, addr: 0x79, page: 'Pr', format: (v) => PROGRAMS[v]?.name ?? '',
+    help: 'A change resets the drum controls and takes about 20 ms.' },
+  { id: 'channel303', label: '303 channel', kind: 'setting', max: 16, default: null, addr: 0x39, eeprom: 0x3E8, page: 'Ch',
+    format: channelName, help: 'For notes, controls and program changes; 0 is off.' },
+  { id: 'channelDrum', label: 'Drum channel', kind: 'setting', channel: 'drum', min: 1, max: 16, default: null, addr: 0x3A,
+    eeprom: 0x3F9, page: 'dC', format: channelName, help: 'Use another channel than the 303 has.' },
+].map((p) => param({ group: 'Unit', ...p }));
+
+// ---- the drums: 64 is the kit as designed ----------------------------------------------------------------------------
+
+/** kit -> [CC, voice, what, its value at 64: a level as a share of the most it can be, a decay in ms] */
+const KIT_CONTROLS = {
+  606: [
+    [20, 'kick', 'level', 0.539], [21, 'kick', 'tune'], [22, 'kick', 'decay', 65],
+    [24, 'snare', 'level', 0.45], [25, 'snare', 'tune'], [26, 'snare', 'decay', 28], [27, 'snare', 'noise', 0.996],
+    [28, 'hats', 'level', 0.358], [29, 'closed', 'decay', 28], [30, 'open', 'level', 0.668], [31, 'open', 'decay', 220],
+  ],
+  808: [
+    [20, 'kick', 'level', 0.514], [21, 'kick', 'tune'], [22, 'kick', 'decay', 170], [23, 'kick', 'drop'],
+    [24, 'snare', 'level', 0.392], [25, 'snare', 'tune'], [26, 'snare', 'decay', 28], [27, 'snare', 'noise', 0.8],
+    [28, 'hats', 'level', 0.131], [29, 'closed', 'decay', 6], [30, 'open', 'level', 0.999], [31, 'open', 'decay', 130],
+    [46, 'clap', 'level', 0.9], [47, 'clap', 'tone'], [48, 'clap', 'decay', 25],
+    [49, 'cowbell', 'level', 0.165], [50, 'cowbell', 'tune'], [51, 'cowbell', 'decay', 73],
+    [52, 'toms', 'level', 0.431], [53, 'toms', 'tune'], [54, 'toms', 'decay'],
+  ],
+  max606: [
+    [20, 'kick', 'level', 0.269], [21, 'kick', 'tune'], [22, 'kick', 'decay', 65],
+    [24, 'snare', 'level', 0.271], [25, 'snare', 'tune'], [26, 'snare', 'decay', 28], [27, 'snare', 'noise', 0.75],
+    [28, 'hats', 'level', 0.408], [29, 'closed', 'decay', 24], [31, 'open', 'decay', 170],
+    [46, 'lt', 'level', 0.17], [47, 'lt', 'tune'], [48, 'lt', 'decay', 45],
+    [49, 'ht', 'level', 0.113], [50, 'ht', 'tune'], [51, 'ht', 'decay', 39],
+    [55, 'cymbal', 'level', 0.576], [56, 'cymbal', 'decay', 400],
+    [57, 'kit', 'compression'], [58, 'kit', 'drive', 0.125], [59, 'kit', 'release', 120],
+  ],
+};
+
+/** The headings the drum controls stand under. */
+export const DRUM_GROUPS = Object.freeze({
+  kick: 'Kick', snare: 'Snare', hats: 'Hats', closed: 'Closed hat', open: 'Open hat', clap: 'Clap', cowbell: 'Cowbell',
+  toms: 'Toms, claves, rim', lt: 'Low tom', mt: 'Mid tom', ht: 'High tom', cymbal: 'Cymbal', claves: 'Claves', rim: 'Rim shot',
+  kit: 'Whole kit',
+});
+
+/** The most a level can be raised is to full scale: 1 / base. */
+const drumDb = (base) => (v) => fmtDb(Math.min(c.drumLevel(v), 1 / base));
+const drumMs = (base) => (base ? (v) => fmtMs(base * c.drumDecay(v)) : (v) => fmtFactor(c.drumDecay(v)));
+/** what -> its label, formatter (from the value at 64), help */
+const DRUM_KINDS = {
+  level: ['Level', drumDb, '64 is the level the kit was designed with.'],
+  tune: ['Tune', () => (v) => `${signed(12 * Math.log2(c.drumTune(v)), 1)} st`, 'An octave down to almost an octave up.'],
+  decay: ['Decay', drumMs, 'The time to fall to 37 %: a quarter of the original to four times as long.'],
+  noise: ['Noise', drumDb, 'The noise in the snare.'],
+  drop: ['Pitch drop', () => (v) => fmtFactor(c.drumLevel(v)), 'How far the pitch falls at the start of the kick.'],
+  tone: ['Tone', () => (v) => fmtFactor(c.drumTune(v)), 'How bright the clap is.'],
+  compression: ['Compression', () => (v) => fmtFactor(c.drumLevel(v)), '0 still compresses, at a quarter of the original amount.'],
+  drive: ['Drive', drumDb, 'Gain of the whole kit into hard clipping.'],
+  release: ['Release', drumMs, 'Release time of the compressor.'],
+};
+
+const KIT_PROGRAMS = { 606: [1, 3], 808: [2], max606: [4] };
+/** These wait in RAM for the next hit, so they can be read back. */
+const KNOB_ADDR = { 30: 0xC8, 52: 0xC9, 53: 0xCA, 54: 0xCB };
+
+const DRUM_CONTROLS = Object.entries(KIT_CONTROLS).flatMap(([kit, rows]) => rows.map(([cc, voice, what, base]) => {
+  const [label, format, help] = DRUM_KINDS[what];
+  return param({
+    id: `${kit}.${voice}.${what}`, label, group: DRUM_GROUPS[voice], cc, channel: 'drum', default: 64, centre: 64, format: format(base),
+    addr: KNOB_ADDR[cc] ?? null, programs: KIT_PROGRAMS[kit], voice, kit, help: help + (KNOB_ADDR[cc] ? ' Heard from the next hit on.' : ''),
+  });
+}));
+
+/** CC, voice, default, the kits that have it; seen from the drummer's seat */
+const PANS = [
+  [70, 'kick', 64, ['808']], [71, 'snare', 52, ['808', 'max606']], [72, 'lt', 104, ['808', 'max606']], [73, 'mt', 80, ['808']],
+  [74, 'ht', 40, ['808', 'max606']], [75, 'hats', 24, ['808', 'max606']], [76, 'cymbal', 96, ['max606']], [77, 'clap', 76, ['808']],
+  [78, 'cowbell', 88, ['808']], [79, 'claves', 36, ['808']], [80, 'rim', 48, ['808']],
+];
+/** 808 pans that wait in RAM for the next hit. Those of the low and mid tom do too (5D, 5E), but build 2's monitor works in these
+ *  two bytes itself, so a peek cannot see them there. */
+const PAN_ADDR = { 74: 0x5F, 79: 0x60, 80: 0x61 };
+/** The 808's pan CCs that only wait for the next hit. */
+export const TUNED_PANS = Object.freeze([72, 73, 74, 79, 80]);
+
+const DRUM_PANS = ['808', 'max606'].flatMap((kit) => PANS.filter((p) => p[3].includes(kit)).map(([cc, voice, def]) => param({
+  id: `${kit}.${voice}.pan`, label: 'Pan', group: DRUM_GROUPS[voice], cc, channel: 'drum', default: def, centre: 64, format: fmtPan,
+  addr: (kit === '808' && PAN_ADDR[cc]) || null, programs: KIT_PROGRAMS[kit], voice, kit,
+  help: 'In the centre both sides are at full level.' + (kit === '808' && TUNED_PANS.includes(cc) ? ' Heard from the next hit on.' : ''),
+})));
+
+/** Every control. @type {ReadonlyArray<Param>} */
+export const PARAMS = Object.freeze(
+  [...SOUND_303, ...SEQUENCER, ...lfo(1, 106, 0xD1), ...lfo(2, 110, 0xD8), ...SETUPS, ...UNIT, ...DRUM_CONTROLS, ...DRUM_PANS]);
+
+/** The groups, in the order of the table. */
+export const GROUPS = Object.freeze([...new Set(PARAMS.map((p) => p.group))]);
+
+const BY_ID = new Map(PARAMS.map((p) => [p.id, p]));
+
+/** @param {string} id @returns {Param} */
+export function paramById(id) {
+  const p = BY_ID.get(id);
+  if (!p) throw new RangeError(`no such control: ${id}`);
+  return p;
+}
+
+/** The controls that do something in a program. @param {number} program */
+export const paramsFor = (program) => PARAMS.filter((p) => p.programs.includes(program));
+
+/** The control a CC means. The kits use the same numbers for different things, so a drum CC needs the program.
+ *  @param {'303' | 'drum'} channel @param {number} number @param {number} [program] @returns {Param | undefined} */
+export const paramByCC = (channel, number, program = 0) =>
+  PARAMS.find((p) => p.cc === number && p.channel === channel && (channel === '303' || p.programs.includes(program)));
+
+/**
+ * The value of every control that a copy of the RAM shows, by id.
+ * @param {(addr: number) => number | undefined} ram the byte at an address; undefined: not read
+ * @param {number} program the running program: of the drum controls only its own are looked at
+ * @returns {Record<string, number>}
+ */
+export function valuesFromRam(ram, program) {
+  /** @type {Record<string, number>} */
+  const out = {};
+  for (const p of PARAMS) {
+    if (p.addr === null || (p.kit && !p.programs.includes(program))) continue;
+    const b = ram(p.addr);
+    if (b !== undefined) out[p.id] = p.fromRam(b);
+  }
+  return out;
+}

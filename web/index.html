@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="description" content="Front end for virtualizer-303, firmware 3.03 for the DSP1000P: play it, change its sound and store setups from the browser.">
+<title>virtualizer-303</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/base.css">
+<link rel="stylesheet" href="css/panel.css">
+<link rel="stylesheet" href="css/views.css">
+<script type="module" src="js/ui/main.js"></script>
+</head>
+<body>
+<header id="bar" class="bar"></header>
+<div id="notices" class="notices"></div>
+<section id="panel" class="faceplate" aria-label="Front panel"></section>
+<nav id="tabs" class="tabs" role="tablist" aria-label="Views"></nav>
+<main id="views"></main>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<noscript>This page needs JavaScript.</noscript>
+</body>
+</html>

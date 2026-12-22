@@ -1,0 +1,14 @@
+/** Links out of the app, all in one place. Only the app's own folder is on the web server, so the documents are read on GitHub.
+ *  @module ui/links */
+const REPO = 'https://github.com/jonnosan/virtualizer-303';
+const FILES = `${REPO}/blob/main`;
+
+export const LINKS = Object.freeze({
+  repo: REPO,
+  firmware: `${REPO}/tree/main/firmware`,
+  manual: `${FILES}/MANUAL.md`,
+  install: `${FILES}/INSTALL.md`,
+  licence: `${FILES}/LICENSE`,
+  thirdParty: `${FILES}/web/THIRD_PARTY.md`,
+  dspFormat: `${FILES}/web/docs/dsp-program-format.md`,
+});
