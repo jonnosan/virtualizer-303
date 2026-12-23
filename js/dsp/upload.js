@@ -23,7 +23,7 @@ import { PROGRAM_WORDS, disassembleWord, toBytes } from './asm.js';
 import { bytesWord, wordBytes } from './coef.js';
 import { EEPROM, RAM } from './firmware.js';
 import { BASE as STORED, HEAD as STORED_HEAD, head as storedHead, parse as parseStored } from '../stored.js';
-import { USER_PROGRAM } from '../params.js';
+import { LAST_PROGRAM, USER_PROGRAM } from '../params.js';
 import { freeLock, takeLock } from './locks.js';
 import { compilePackage, controlWord, noteWrites } from './package.js';
 import * as wire from '../wire.js';
@@ -110,7 +110,7 @@ export function checksum(b) {
 /** @param {any} r @returns {Backup} */
 function validBackup(r) {
   if (r?.v !== 1 || typeof r.bytes !== 'string' || !/^([0-9a-f]{2})+$/.test(r.bytes) || r.bytes.length !== 2 * EEPROM.PROGRAM_BYTES
-    || !(Number.isInteger(r.marker) && r.marker >= 0 && r.marker < 256) || !(Number.isInteger(r.prog) && r.prog >= 0 && r.prog <= USER_PROGRAM)
+    || !(Number.isInteger(r.marker) && r.marker >= 0 && r.marker < 256) || !(Number.isInteger(r.prog) && r.prog >= 0 && r.prog <= LAST_PROGRAM)
     || checksum(fromHex(r.bytes)) !== r.sum
     || (r.image !== undefined && !(typeof r.image === 'string' && r.image.length === r.bytes.length && /^[0-9a-f]+$/.test(r.image)))) {
     throw new UploadError('bad-backup', 'The backup of the setups is damaged or is not one of this page.');
@@ -266,8 +266,8 @@ const setRam = (unit, addr, v) => unit.poke(SPACE.IRAM, addr, Uint8Array.of(v));
  */
 function programBefore(now, store) {
   const noted = load(store, KEYS.running)?.prog;
-  if (now > 0 && now <= USER_PROGRAM) return now;
-  return Number.isInteger(noted) && noted >= 0 && noted <= USER_PROGRAM ? noted : 0;
+  if (now > 0 && now <= LAST_PROGRAM) return now;
+  return Number.isInteger(noted) && noted >= 0 && noted <= LAST_PROGRAM ? noted : 0;
 }
 
 /** Write one coefficient of the running program. @param {any} unit @param {number} slot @param {number} word */
@@ -517,7 +517,7 @@ export async function returnToFirmware(unit, o = {}) {
   await checkFirmware(unit);
   const now = await ram(unit, RAM.PROG);
   let prog = o.prog ?? programBefore(now, store);
-  if (!(Number.isInteger(prog) && prog >= 0 && prog <= USER_PROGRAM)) throw new RangeError(`program ${prog}`);
+  if (!(Number.isInteger(prog) && prog >= 0 && prog <= LAST_PROGRAM)) throw new RangeError(`program ${prog}`);
   if (prog === USER_PROGRAM && !unit.stored) prog = 0;      // it has been taken away since
   const channel = await ram(unit, RAM.CHAN);
   let soundKept = false;

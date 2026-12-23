@@ -9,11 +9,14 @@ import { build as sequencer } from './views/sequencer.js';
 import { build as modulation } from './views/modulation.js';
 import { build as setups } from './views/setups.js';
 import { build as lab } from './views/lab.js';
+import { build as midi } from './views/midi.js';
+import { build as install } from './views/install.js';
 import { build as help } from './views/help.js';
 
 /** @type {[string, string, (app: App, scope: import('./app.js').Scope) => {el: HTMLElement, show: (on: boolean) => void}][]} */
 const VIEWS = [['play', 'Play', play], ['drums', 'Drums', drums], ['sequencer', 'Sequencer', sequencer], ['modulation', 'Modulation', modulation],
-  ['setups', 'Setups', setups], ['lab', 'DSP lab', lab], ['help', 'Help', help]];
+  ['setups', 'Setups', setups], ['lab', 'DSP lab', lab], ['midi', 'MIDI log', midi], ['install', 'Firmware', install],
+  ['help', 'Help', help]];
 
 const $ = (id) => /** @type {HTMLElement} */ (document.getElementById(id));
 const app = new App();
@@ -58,7 +61,7 @@ function show() {
   $('views').setAttribute('aria-labelledby', `tab-${current}`);
   /** @type {typeof onShow} */
   let next = welcome;
-  if (app.state === 'on' || current === 'help') {
+  if (app.state === 'on' || current === 'help' || current === 'install') {
     if (!made.has(current)) {
       const scope = app.scope();
       const make = /** @type {(typeof VIEWS)[0]} */ (VIEWS.find((v) => v[0] === current))[2];

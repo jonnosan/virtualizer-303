@@ -2,7 +2,7 @@
  * A stored setup: 40 bytes in one of the EEPROM's eight slots of 48. A marker, 38 values, a checksum. An exported setup is these
  * same 40 bytes. No I/O. @module setup
  */
-import { NO_FEATURES, USER_PROGRAM, valuesFromRam } from './params.js';
+import { DUO_PROGRAM, LAST_PROGRAM, NO_FEATURES, USER_PROGRAM, valuesFromRam } from './params.js';
 
 export const SLOTS = 8;
 /** Bytes from one slot to the next, from EEPROM address 0. */
@@ -18,10 +18,10 @@ const BOX = 0x80;
 const SEQSP = 0x0A;
 const SEQF = 0x0B;
 
-/** What a setup keeps, in its order: [RAM address, largest value]. Earlier builds stop at program 4 and have no choice of kit: their
+/** What a setup keeps, in its order: [RAM address, largest value]. Earlier builds stop at program 4 or 5, and some have no choice of kit: their
  *  setups have the 606. @type {ReadonlyArray<[number, number]>} */
 export const SOUND = Object.freeze([
-  [0x79, USER_PROGRAM], [0x7A, 1], [0x7B, 48], [0x7C, 100], [0x7D, 127], [0x7E, 127], [0x7F, 127],
+  [0x79, LAST_PROGRAM], [0x7A, 1], [0x7B, 48], [0x7C, 100], [0x7D, 127], [0x7E, 127], [0x7F, 127],
   .../** @type {[number, number][]} */ (Array.from({ length: 17 }, (_, i) => [0x24 + i, 127])),
   [0xC4, 127], [0xC5, 127], [0xC6, 8], [STEP_MS, 200], [SEQSP, PATTERN], [SEQF, BOX | PATTERN],
   [0xD1, 0xD4], [0xD2, 127], [0xD3, 127], [0xD7, 127], [0xD8, 0xD4], [0xD9, 127], [0xDA, 127], [0xDE, 127],
@@ -58,8 +58,9 @@ export function parseSetup(data) {
 /** Why a unit would not take a setup, or null: it counts as empty in a build that lacks what it asks for.
  *  @param {Setup} setup @param {import('./params.js').Features} [features] @returns {string | null} */
 export function tooNew(setup, features = NO_FEATURES) {
-  if (setup.program === USER_PROGRAM && !features.user) return 'It uses program 5, which this unit\'s build of the firmware does not have.';
-  if (setup.values.drumBox && !features.box) return 'It has the 808 kit for programs 1 and 3, which this unit\'s build of the firmware does not have.';
+  if (setup.program === USER_PROGRAM && !features.user) return 'It uses program 5, which the firmware in this unit does not have.';
+  if (setup.program === DUO_PROGRAM && !features.duo) return 'It uses program 6, which the firmware in this unit does not have.';
+  if (setup.values.drumBox && !features.box) return 'It has the 808 kit for programs 1 and 3, which the firmware in this unit does not have.';
   return null;
 }
 

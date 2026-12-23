@@ -1,5 +1,5 @@
 /** The unit's front panel: display, wheel, keys, ladders, as the unit shows them now. @module ui/panel */
-import { PARAMS, noteName } from '../params.js';
+import { PARAMS, PICKS, PROGRAMS, noteName } from '../params.js';
 import { badge } from './status.js';
 import { h, s, say, toast } from './dom.js';
 
@@ -20,6 +20,10 @@ Object.assign(PAGE_NAMES, { SU: 'Second oscillator, waveform', SE: 'Second oscil
   So: 'Second oscillator, OUT R', SF: 'Second oscillator, into filter', LE: 'Oscillator level' });
 
 PAGE_NAMES.bo = 'Kit of programs 1 and 3';
+/** A page's label -> its control change, for the words under the display. */
+const PAGE_CC = Object.fromEntries(PARAMS.filter((p) => p.page && p.page !== 'rc' && p.cc !== null).map((p) => [p.page, p.cc]));
+const PICK_NAMES = Object.fromEntries([...PROGRAMS, ...PICKS].map((p) => [p.number, p.name]));
+const pageWords = (page) => `Page ${page}: ${PAGE_NAMES[page] ?? ''}${PAGE_CC[page] === undefined ? '' : ` (CC ${PAGE_CC[page]})`}`;
 
 const DETENT = 15;                      // degrees of the page's wheel for one step
 
@@ -133,9 +137,10 @@ export function buildPanel(app, host) {
     if (!app.features.calm && d.shows === 'idle' && (d.step !== null || app.sound?.running)) return 'The sequencer plays: its notes, by number';
     if (d.note !== null) return `Note ${d.note} (${noteName(d.note)})`;
     if (d.shows === 'idle' && d.text !== '--') return 'Starting: firmware 3.03';
-    if (d.text === '--') return `Idle. Page ${d.page}: ${PAGE_NAMES[d.page] ?? ''}`;
+    if (d.text === '--') return `Idle. ${pageWords(d.page)}`;
     if (slotOn(d)) return `Setup ${d.text[1]}, ${d.text[0] === 'P' ? 'used' : 'empty'}`;
-    return `Page ${d.page}: ${PAGE_NAMES[d.page] ?? ''}`;
+    if (d.page === 'Pr' && /^\d+$/.test(d.text.trim())) return `Program ${d.text.trim()}: ${app.features.duo || app.program === 5 ? app.programName(Number(d.text)) : PICK_NAMES[d.text.trim()] ?? ''}`;
+    return pageWords(d.page);
   }
 
   function draw() {

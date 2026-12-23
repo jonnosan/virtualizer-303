@@ -23,9 +23,9 @@ const ARC = (() => {
 export class Knob {
   /**
    * @param {{label: string, min?: number, max?: number, reset?: number | null, centre?: number | null, format: (v: number) => string,
-   *   help?: string, oninput: (v: number) => void, fast?: number, class?: string}} o fast: the step of Page Up / Down
+   *   help?: string, note?: string | null, oninput: (v: number) => void, fast?: number, class?: string}} o fast: the step of Page Up / Down
    */
-  constructor({ label, min = 0, max = 127, reset = null, centre = null, format, help = '', oninput, fast = 10, class: cls = '' }) {
+  constructor({ label, min = 0, max = 127, reset = null, centre = null, format, help = '', note = null, oninput, fast = 10, class: cls = '' }) {
     Object.assign(this, { min, max, reset, centre, format, help, oninput, fast });
     this.value = reset ?? min;
     this.held = false;
@@ -39,7 +39,7 @@ export class Knob {
         s('circle', { cx: 24, cy: 24, r: 14.5, class: 'knob-cap' }), s('circle', { cx: 24, cy: 24, r: 11, class: 'knob-top' }), this.pointer));
     this.read = h('span', { class: 'value', 'aria-hidden': 'true' });
     this.why = h('span', { class: 'why' });
-    this.el = h('div', { class: `ctl knob ${cls}`, title: help }, h('span', { class: 'label', id }, label), this.dial, this.read, this.why);
+    this.el = h('div', { class: `ctl knob ${cls}`, title: help }, h('span', { class: 'label', id }, label), note && h('span', { class: 'cc' }, note), this.dial, this.read, this.why);
     this._listen();
     this.modulate(0);
     this.draw();
@@ -145,9 +145,9 @@ export class Knob {
 /**
  * A choice as a row of buttons, for a few options.
  * @param {{label: string, options: {label: string, value: number, icon?: Element, title?: string}[], onpick: (value: number) => void,
- *   onreset?: () => void, help?: string, class?: string}} o
+ *   onreset?: () => void, help?: string, note?: string | null, class?: string}} o
  */
-export function segmented({ label, options, onpick, onreset, help = '', class: cls = '' }) {
+export function segmented({ label, options, onpick, onreset, help = '', note = null, class: cls = '' }) {
   const id = newId();
   const buttons = options.map((o) => h('button', { type: 'button', role: 'radio', class: 'seg', title: o.title ?? null, 'aria-label': o.icon ? o.label : null,
     onclick: () => onpick(o.value) }, o.icon ?? o.label));
@@ -161,7 +161,7 @@ export function segmented({ label, options, onpick, onreset, help = '', class: c
     onpick(options[i].value);
   } }, buttons);
   const el = h('div', { class: `ctl choice ${cls}`, title: help, ondblclick: (e) => { if (e.target.className === 'label') onreset?.(); } },
-    h('span', { class: 'label', id }, label), group, why);
+    h('span', { class: 'label', id }, label), note && h('span', { class: 'cc' }, note), group, why);
   return {
     el,
     /** @param {number} index the option that is on */
@@ -215,15 +215,15 @@ export function choices(buttons, { label, class: cls }) {
 
 /**
  * A choice from a menu.
- * @param {{label: string, options: {label: string, value: number}[], onpick: (value: number) => void, onreset?: () => void, help?: string, class?: string}} o
+ * @param {{label: string, options: {label: string, value: number}[], onpick: (value: number) => void, onreset?: () => void, help?: string, note?: string | null, class?: string}} o
  */
-export function menu({ label, options, onpick, onreset, help = '', class: cls = '' }) {
+export function menu({ label, options, onpick, onreset, help = '', note = null, class: cls = '' }) {
   const id = newId();
   const items = options.map((o) => h('option', { value: String(o.value) }, o.label));
   const select = h('select', { id, onchange: () => onpick(Number(select.value)) }, items);
   letGo(select);
   const why = h('span', { class: 'why' });
-  const el = h('div', { class: `ctl choice ${cls}`, title: help }, h('label', { class: 'label', htmlFor: id, ondblclick: () => onreset?.() }, label), select, why);
+  const el = h('div', { class: `ctl choice ${cls}`, title: help }, h('label', { class: 'label', htmlFor: id, ondblclick: () => onreset?.() }, label), note && h('span', { class: 'cc' }, note), select, why);
   return {
     el,
     items,
@@ -256,7 +256,7 @@ export function control(app, scope, id, { label, class: cls = '', quiet } = {}) 
   const start = () => defaultOf(p, app.features);
   const help = () => [p.help, p.cc === null ? '' : `CC ${p.cc}${p.page ? `, page ${p.page}` : ''}. Double-click: ${p.format(start() ?? 0)}.`].filter(Boolean).join('\n');
   const reset = () => { const v = start(); if (v !== null) app.set(id, v); };
-  const base = { label: name, help: help(), class: `${partClass(p)} ${cls}` };
+  const base = { label: name, note: p.cc === null ? null : `CC ${p.cc}`, help: help(), class: `${partClass(p)} ${cls}` };
   /** @type {any} */
   let w;
   if (p.options) {

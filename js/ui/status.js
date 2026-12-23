@@ -5,6 +5,9 @@
  */
 import { h } from './dom.js';
 
+/** The version of this page. */
+export const PAGE_VERSION = '4 (23 December 2026)';
+
 /** A line for the start screen and Help about a firmware build that has not run on a real unit yet; '' = nothing to say. */
 export const BUILD_NOTE = '';
 
@@ -34,6 +37,10 @@ export const STATUS = {
   user: { what: 'storing a program of your own in the unit', tested: true },
   kitChoice: { what: 'the 808 kit of programs 1 and 3', tested: true },
   clap: { what: 'the max 606\'s clap', tested: true },
+  backup: { what: 'reading the presets of a unit with its original firmware', tested: false },
+  check: { what: 'asking a unit whether firmware 3.03 is in it, on the Firmware view', tested: true },
+  restore: { what: 'sending a backup to a unit with its original firmware', tested: false },
+  duo: { what: 'program 6, the 808 and the 606 together', tested: true },
   install: { what: 'a DSP program that starts at power-on', tested: false },
 };
 

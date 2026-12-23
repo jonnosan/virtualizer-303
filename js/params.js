@@ -15,30 +15,35 @@ export const RATE = 46875;
  * @property {boolean} user program 5, one that is stored in the unit; coefficients that a program does not read are never written
  * @property {boolean} clap the max 606 has a clap, where earlier builds have a compressor
  * @property {boolean} box the kit of programs 1 and 3 can be chosen: 606 or 808
+ * @property {boolean} duo program 6, two kits; Program Changes 7 to 10; 1 and 3 then choose the 606
  * @property {boolean} calm any of them: the display keeps the last value, and the second oscillator is heard from power-on
  */
 /** @param {number} flags @returns {Readonly<Features>} */
-export const featuresOf = (flags) => Object.freeze({ user: !!(flags & 1), clap: !!(flags & 2), box: !!(flags & 4), calm: flags !== 0 });
+export const featuresOf = (flags) => Object.freeze({ user: !!(flags & 1), clap: !!(flags & 2), box: !!(flags & 4), duo: !!(flags & 8), calm: flags !== 0 });
 export const NO_FEATURES = featuresOf(0);
 
 /**
  * The drum kits. Two programs have one of two: 1 and 3 the 606 or the small 808 ('808s'), by CC 119; 4 the max 606, or in earlier builds
- * the one with a compressor and without a clap ('max606c').
- * @typedef {'606' | '808s' | '808' | 'max606' | 'max606c'} Kit
+ * the one with a compressor and without a clap ('max606c'). Program 6 has the 606 and, on the 303's channel, the small 808 ('808l').
+ * @typedef {'606' | '808s' | '808l' | '808' | 'max606' | 'max606c'} Kit
  */
 /** @type {Readonly<Record<Kit, string>>} */
-export const KITS = Object.freeze({ 606: '606 kit', '808s': '808 kit', 808: '808 kit', max606: 'Max 606 kit', max606c: 'Max 606 kit' });
+export const KITS = Object.freeze({ 606: '606 kit', '808s': '808 kit', '808l': '808 kit', 808: '808 kit', max606: 'Max 606 kit', max606c: 'Max 606 kit' });
 
 /** The kit a program plays. @param {number} program @param {boolean} [box] the 808 is chosen for programs 1 and 3
  *  @param {Features} [features] @returns {Kit | null} */
 export function kitOf(program, box = false, features = NO_FEATURES) {
   const kit = PROGRAMS[program]?.kit ?? null;
-  if (kit === '606') return box && features.box ? '808s' : kit;
+  if (kit === '606' && program !== DUO_PROGRAM) return box && features.box ? '808s' : kit;
   return kit === 'max606' && !features.clap ? 'max606c' : kit;
 }
 
 /** The program that is stored in the unit. */
 export const USER_PROGRAM = 5;
+/** The program with two kits: the 808 on OUT L, played on the 303's channel, the 606 on OUT R. */
+export const DUO_PROGRAM = 6;
+/** The largest program number the unit keeps. (Program Changes 7 to 10 are programs 1, 3, 0 and 0 with a setting.) */
+export const LAST_PROGRAM = DUO_PROGRAM;
 
 /**
  * @typedef {object} Program
@@ -57,6 +62,18 @@ export const PROGRAMS = Object.freeze([
   { number: 3, name: '303 square + 606', left: '303, square', right: '606 kit', kit: '606', bass: true },
   { number: 4, name: 'Max 606', left: 'Max 606 kit, left', right: 'Max 606 kit, right', kit: 'max606', bass: false },
   { number: USER_PROGRAM, name: 'Your own', left: 'As the program has it', right: 'As the program has it', kit: null, bass: true },
+  { number: DUO_PROGRAM, name: '808 + 606', left: '808 kit', right: '606 kit', kit: '606', bass: false },
+]);
+
+/**
+ * Program Changes 7 to 10: a program with a setting. The unit keeps the program and the setting, and shows these numbers.
+ * @type {ReadonlyArray<{number: number, program: number, name: string, left: string, right: string}>}
+ */
+export const PICKS = Object.freeze([
+  { number: 7, program: 1, name: '303 saw + 808', left: '303, saw', right: '808 kit' },
+  { number: 8, program: 3, name: '303 square + 808', left: '303, square', right: '808 kit' },
+  { number: 9, program: 0, name: 'Input effect', left: 'IN L, filter and delay', right: '' },
+  { number: 10, program: 0, name: 'Gated input', left: 'IN L, gated by the notes', right: '' },
 ]);
 
 // ---- the firmware's curves -------------------------------------------------------------------------------------------
@@ -128,15 +145,15 @@ export const LFO_SHAPES = Object.freeze(spread(['Triangle', 'Saw up', 'Saw down'
 /** Programs 0 and 5 take the same notes and controls; 1 and 3 have a simpler 303 voice. */
 const FULL303 = [0, USER_PROGRAM];
 const VOICE303 = [0, 1, 3, USER_PROGRAM];
-const DRUMS = [1, 2, 3, 4];
-const ALL = [0, 1, 2, 3, 4, USER_PROGRAM];
+const DRUMS = [1, 2, 3, 4, DUO_PROGRAM];
+const ALL = [0, 1, 2, 3, 4, USER_PROGRAM, DUO_PROGRAM];
 
 /** label, programs, the CC it moves (on the 303's channel up to 'Delay level', then on the drum channel) */
 const TARGETS = [
   ['Cutoff', VOICE303, 70], ['Resonance', VOICE303, 71], ['Envelope depth', VOICE303, 72], ['Filter decay', VOICE303, 73],
   ['Drive', VOICE303, 81], ['Delay time', FULL303, 74], ['Delay level', FULL303, 86],
-  ['Kick decay', [1, 2, 3, 4], 22], ['Snare decay', [1, 2, 3, 4], 26], ['Closed hat decay', [1, 2, 3, 4], 29],
-  ['Open hat decay', [1, 2, 3, 4], 31], ['Clap / low tom decay', [2, 4], 48], ['Cowbell / high tom decay', [2, 4], 51],
+  ['Kick decay', DRUMS, 22], ['Snare decay', DRUMS, 26], ['Closed hat decay', DRUMS, 29],
+  ['Open hat decay', DRUMS, 31], ['Clap / low tom decay', [2, 4], 48], ['Cowbell / high tom decay', [2, 4], 51],
   ['Toms, claves, rim decay', [2], 54],
 ];
 /** What an LFO can move: programs: where that does something, channel and cc: the control it moves. */
@@ -276,9 +293,9 @@ const SEQUENCER = plain('Sequencer', [
   [105, 'tempo', 'Tempo', 'tE', 46, (v) => `${(15000 / c.stepMs(v)).toFixed(1)} BPM`,
     'A MIDI clock at the unit takes over whenever it arrives.', { programs: ALL, addr: 0x12, fromRam: tempoCC }],
   [102, 'bassPattern', 'Bass pattern', 'bP', 0, pattern, 'One of the eight built-in patterns; ends a random one.',
-    { max: 7, addr: 0x0A, fromRam: (b) => b >> 4 & 7 }],
+    { programs: [...VOICE303, DUO_PROGRAM], max: 7, addr: 0x0A, fromRam: (b) => b >> 4 & 7 }],
   [115, 'bassRandom', 'Random bass', null, 0, random, 'A numbered random pattern, 1-127; 0 goes back to the built-in one.',
-    { addr: 0xC4 }],
+    { programs: [...VOICE303, DUO_PROGRAM], addr: 0xC4 }],
   [103, 'drumPattern', 'Drum pattern', 'dP', 0, pattern, 'One of the eight built-in patterns; ends a random one.',
     { programs: DRUMS, max: 7, addr: 0x0B, fromRam: (b) => b >> 4 & 7 }],
   [116, 'drumRandom', 'Random drums', null, 0, random, 'A numbered random pattern, 1-127; 0 goes back to the built-in one.',
@@ -307,7 +324,7 @@ const SETUPS = [
 
 const channelName = (v) => (v ? String(v) : 'off');
 const UNIT = [
-  { id: 'program', label: 'Program', kind: 'program', max: USER_PROGRAM, addr: 0x79, page: 'Pr', format: (v) => PROGRAMS[v]?.name ?? '',
+  { id: 'program', label: 'Program', kind: 'program', max: 10, addr: 0x79, page: 'Pr', format: (v) => (PROGRAMS[v] ?? PICKS.find((x) => x.number === v))?.name ?? '',
     help: 'A change resets the drum controls and takes about 20 ms, to program 5 up to 0.19 s.' },
   { id: 'channel303', label: '303 channel', kind: 'setting', max: 16, default: null, addr: 0x39, eeprom: 0x3E8, page: 'Ch',
     format: channelName, help: 'For notes, controls and program changes; 0 is off.' },
@@ -373,15 +390,16 @@ const DRUM_KINDS = {
   release: ['Release', drumMs, 'Release time of the compressor.'],
 };
 
-const KIT_PROGRAMS = { 606: [1, 3], '808s': [1, 3], 808: [2], max606: [4], max606c: [4] };
+KIT_CONTROLS['808l'] = KIT_CONTROLS['808s'];                // on the 303's channel
+const KIT_PROGRAMS = { 606: [1, 3, DUO_PROGRAM], '808s': [1, 3], '808l': [DUO_PROGRAM], 808: [2], max606: [4], max606c: [4] };
 /** These wait in RAM for the next hit, so they can be read back. */
 const KNOB_ADDR = { 30: 0xC8, 52: 0xC9, 53: 0xCA, 54: 0xCB };
 
 const DRUM_CONTROLS = Object.entries(KIT_CONTROLS).flatMap(([kit, rows]) => rows.map(([cc, voice, what, base, more]) => {
   const [label, format, help] = DRUM_KINDS[what];
   return param({
-    id: `${kit}.${voice}.${what}`, label, group: DRUM_GROUPS[voice], cc, channel: 'drum', default: 64, centre: 64, format: format(base),
-    addr: KNOB_ADDR[cc] ?? null, programs: KIT_PROGRAMS[kit], voice, kit, help: help + (KNOB_ADDR[cc] ? ' Heard from the next hit on.' : ''), ...more,
+    id: `${kit}.${voice}.${what}`, label, group: DRUM_GROUPS[voice], cc, channel: kit === '808l' ? '303' : 'drum', default: 64, centre: 64, format: format(base),
+    addr: kit === '808l' && cc === 30 ? 0xC9 : KNOB_ADDR[cc] ?? null, programs: KIT_PROGRAMS[kit], voice, kit, help: help + (KNOB_ADDR[cc] ? ' Heard from the next hit on.' : ''), ...more,
   });
 }));
 
@@ -423,25 +441,30 @@ export function paramById(id) {
 /** What a control starts with, in a build. @param {Param} p @param {Features} features */
 export const defaultOf = (p, features) => (features.calm ? p.default : p.earlier ?? p.default);
 
+/** Whether a kit's controls work: it plays, or it is the other one of program 6. @param {Kit | undefined} wanted @param {Kit | null} kit the one on
+ *  the drum channel @param {number} program */
+export const kitPlays = (wanted, kit, program) => wanted === kit || (wanted === '808l' && program === DUO_PROGRAM);
+
 /** The controls that do something in a program, with a kit. @param {number} program @param {Kit | null} [kit] */
-export const paramsFor = (program, kit = kitOf(program)) => PARAMS.filter((p) => p.programs.includes(program) && (!p.kit || p.kit === kit));
+export const paramsFor = (program, kit = kitOf(program)) => PARAMS.filter((p) => p.programs.includes(program) && (!p.kit || kitPlays(p.kit, kit, program)));
 
 /** The control a CC means. The kits use the same numbers for different things, so a drum CC needs the kit that plays.
  *  @param {'303' | 'drum'} channel @param {number} number @param {Kit | null} [kit] @returns {Param | undefined} */
 export const paramByCC = (channel, number, kit = null) =>
-  PARAMS.find((p) => p.cc === number && p.channel === channel && (channel === '303' || p.kit === kit));
+  PARAMS.find((p) => p.cc === number && p.channel === channel && ((channel === '303' && !p.kit) || p.kit === kit));
 
 /**
  * The value of every control that a copy of the RAM shows, by id.
  * @param {(addr: number) => number | undefined} ram the byte at an address; undefined: not read
  * @param {Kit | null} kit the kit that plays: of the drum controls only its own are looked at
+ * @param {number} [program] with 6 also those of its other kit
  * @returns {Record<string, number>}
  */
-export function valuesFromRam(ram, kit) {
+export function valuesFromRam(ram, kit, program = 0) {
   /** @type {Record<string, number>} */
   const out = {};
   for (const p of PARAMS) {
-    if (p.addr === null || (p.kit && p.kit !== kit)) continue;
+    if (p.addr === null || (p.kit && !kitPlays(p.kit, kit, program))) continue;
     const b = ram(p.addr);
     if (b !== undefined) out[p.id] = p.fromRam(b);
   }

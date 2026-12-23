@@ -122,9 +122,10 @@ export function progressDialog(title, { cancel, hint } = {}) {
 
 // ---- files -----------------------------------------------------------------------------------------------------------
 
-/** Offer a text as a file. @param {string} name @param {string} text */
-export function download(name, text) {
-  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+/** Offer a text or bytes as a file. @param {string} name @param {string | Uint8Array} data */
+export function download(name, data) {
+  const type = typeof data === 'string' ? 'application/json' : 'application/octet-stream';
+  const url = URL.createObjectURL(new Blob([/** @type {any} */ (data)], { type }));
   const a = h('a', { href: url, download: name });
   document.body.append(a);
   a.click();
@@ -146,6 +147,18 @@ export function openButton(label, got, props = {}) {
     else got(await file.text(), file.name);
   } });
   return [h('button', { class: 'btn', ...props, onclick: () => input.click() }, label), input];
+}
+
+/** The same, but it hands over the file's bytes. @param {string} label @param {(bytes: Uint8Array, name: string) => void} got */
+export function openBytes(label, got) {
+  const input = h('input', { type: 'file', hidden: true, onchange: async () => {
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    if (file.size > MAX_FILE) toast('This file is too large to be one of this page.', 'error');
+    else got(new Uint8Array(await file.arrayBuffer()), file.name);
+  } });
+  return [h('button', { type: 'button', class: 'btn', onclick: () => input.click() }, label), input];
 }
 
 /** A text as part of a file name. @param {string} t */
