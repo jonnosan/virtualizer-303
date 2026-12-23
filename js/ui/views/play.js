@@ -1,5 +1,5 @@
 /** Play: the program, the 303's sound, a keyboard. @module ui/views/play */
-import { DUO_PROGRAM, PICKS, PROGRAMS, USER_PROGRAM } from '../../params.js';
+import { DUO_PROGRAM, EMPTY_PATTERN, PICKS, PROGRAMS, USER_PROGRAM } from '../../params.js';
 import { choices, group } from '../controls.js';
 import { Keyboard } from '../keyboard.js';
 import { badge } from '../status.js';
@@ -39,8 +39,9 @@ export function keysHint(app) {
   if (app.program === DUO_PROGRAM) return 'No 303 voice here: its channel plays the 808 kit, C2 kick, D2 snare, F#2 and A#2 the hats.';
   if (!program.bass) return 'This program has no 303 voice. Choose program 0, 1 or 3 to play.';
   if (app.unit?.blocked('303', 'note')) return app.unit.blocked('303', 'note') ?? '';
-  if (app.program === USER_PROGRAM && !app.sound?.running) return 'Your own program plays. What velocity, accents and the controls do is up to it; it starts as it is stored.';
-  if (app.sound?.running) return 'The sequencer runs: a held key transposes it (A1 = as written).';
+  const transposes = app.sound?.running && (app.value('bassRandom') || app.value('bassPattern') !== EMPTY_PATTERN);
+  if (app.program === USER_PROGRAM && !transposes) return 'Your own program plays. What velocity, accents and the controls do is up to it; it starts as it is stored.';
+  if (transposes) return 'The sequencer runs: a held key transposes it (A1 = as written).';
   return 'Overlap two notes to slide. Lower on a key is louder; the marked zone, or Shift, plays an accent.';
 }
 

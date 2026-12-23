@@ -175,9 +175,9 @@ main { padding: 16px var(--edge) 28px; }
 .hit-cell.on.loud { background: #8fe8d6; }
 .hit-cell.now { box-shadow: 0 0 0 1.5px #aab0ad; }
 .pattern-pick { display: grid; gap: 10px; margin-top: 10px; }
-.thumbs { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; }
+.thumbs { display: grid; grid-template-columns: repeat(9, 1fr); gap: 5px; }
 .thumb { display: grid; gap: 3px; height: 58px; grid-template-rows: auto 1fr; padding: 3px 6px 6px; border: 1px solid var(--line); border-radius: 4px; background: var(--face); color: var(--text-2); cursor: pointer; }
-.thumb b { font: 500 12.5px/1.25 var(--label); text-align: left; }
+.thumb b { white-space: nowrap; font: 500 12.5px/1.25 var(--label); text-align: left; }
 /* two pictures of one number: bass notes, or program 6's drums */
 .thumb-two { display: grid; min-height: 0; }
 .thumb-two > * { width: 100%; height: 100%; min-height: 0; }
