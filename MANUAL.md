@@ -358,7 +358,7 @@ Page `bo`, or CC 119 on the 303's channel (0-63 the 606, 64-127 the 808), choose
   the full 808 in program 2; CC 28 raises them. Its kick is longer than the 606's and has a steady pitch where the full 808's slides.
 - Change it whenever you like, also while the sequencer plays. The drum controls then go back to 64.
 - It is the same as choosing program 7 or 8 (the 808) in place of 1 or 3 (the 606), without the gap of a program change.
-- The choice is stored in setups. In the other programs it changes nothing. Setups saved by early builds have the 606.
+- The choice is stored in setups. In the other programs it changes nothing.
 
 ### Two kits: program 6
 
@@ -899,7 +899,7 @@ Reply (`op+40` is the op plus 40 hex):
 
 | Op | Request arguments | Reply | Does |
 |---|---|---|---|
-| 00 ping | | `40 03 03 04 0F` | version 3.03, build 4, [what this build has](#which-build-is-it) |
+| 00 ping | | `40 03 03 04 0F` | version 3.03; the fourth byte is the build number, the last one [what it has](#what-the-firmware-has) |
 | 01 peek | `sp a0 a1 a2 n` | `41 sp a0 a1 a2 n`, then 2n nibbles, high one first | reads n bytes, up to 40 hex (64) |
 | 02 poke | `sp a0 a1 a2 hi d0..d3` | `42 sp a0 a1 a2 sum` | writes 1-4 bytes. `sum` = sum of the bytes read back, low 7 bits |
 | 03 call | `a0 a1 a2 hi A B` | `43 hi A B` | calls the 8051 code at the address with registers A and B, and returns them |
@@ -929,9 +929,9 @@ Examples:
 | `F0 00 20 32 7F 07 48 01 02 68 07 00 04 F7` | reads the four settings bytes at EEPROM 0x3E8 |
 | `F0 00 20 32 7F 07 48 02 02 68 07 00 00 01 F7` | sets the 303's MIDI channel to 1 |
 
-### Which build is it
+### What the firmware has
 
-The third byte of the ping's answer is the build, the last one says what it has. (Some early builds were also named b3; they answer 0 there.)
+The last byte of the ping's answer, for programs on a computer that want to know. It is 15: all of these.
 
 | Bit | Value | Means |
 |---|---|---|
@@ -939,8 +939,6 @@ The third byte of the ping's answer is the build, the last one says what it has.
 | 1 | 2 | the max 606 has a clap, on note 39, CC 57, 59 and 77 |
 | 2 | 4 | the kit of programs 1 and 3 can be chosen: page `bo`, CC 119, setups |
 | 3 | 8 | program 6, Program Changes 7 to 10, and the check of the stored settings |
-
-Build 4 answers 15, the released build 3 answered 7. With a 0 there, some earlier builds had program 5 and the upload, but could spoil coefficients in them.
 
 What is in the EEPROM:
 
@@ -1011,7 +1009,7 @@ Waiting for each answer, this takes about 1.3 s.
 
 ## MIDI implementation chart
 
-Behringer DSP1000P with firmware 3.03, build 4. o = yes, x = no.
+Behringer DSP1000P with firmware 3.03. o = yes, x = no.
 
 | Function | Detail | Transmitted | Recognised | Remarks |
 |---|---|---|---|---|

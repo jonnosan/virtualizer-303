@@ -58,9 +58,9 @@ export function parseSetup(data) {
 /** Why a unit would not take a setup, or null: it counts as empty in a build that lacks what it asks for.
  *  @param {Setup} setup @param {import('./params.js').Features} [features] @returns {string | null} */
 export function tooNew(setup, features = NO_FEATURES) {
-  if (setup.program === USER_PROGRAM && !features.user) return 'It uses program 5, which this unit\'s build of the firmware does not have.';
-  if (setup.program === DUO_PROGRAM && !features.duo) return 'It uses program 6, which this unit\'s build of the firmware does not have.';
-  if (setup.values.drumBox && !features.box) return 'It has the 808 kit for programs 1 and 3, which this unit\'s build of the firmware does not have.';
+  if (setup.program === USER_PROGRAM && !features.user) return 'It uses program 5, which the firmware in this unit does not have.';
+  if (setup.program === DUO_PROGRAM && !features.duo) return 'It uses program 6, which the firmware in this unit does not have.';
+  if (setup.values.drumBox && !features.box) return 'It has the 808 kit for programs 1 and 3, which the firmware in this unit does not have.';
   return null;
 }
 

@@ -1,8 +1,10 @@
 /** What went over the MIDI line, both ways: the last 2 KB of it, and each message in words. No I/O. @module midilog */
 import { DRUM_NOTES, DUO_PROGRAM, PICKS, PROGRAMS, VOICES, noteName, paramByCC } from './params.js';
+import { isDump, isIdentity } from './stock.js';
 import { isReply, parse } from './wire.js';
 
-/** @typedef {{at: number, out: boolean, bytes: Uint8Array, text: string}} Entry at: Date.now(); out: from the page to the unit */
+/** @typedef {{at: number, out: boolean, bytes: Uint8Array, length: number, text: string}} Entry at: Date.now(); out: from the page to the
+ *  unit; bytes: at most the first 80 of `length` */
 /** @typedef {{ch303: number, drum: number, program: number, kit: import('./params.js').Kit | null}} Context what the unit is set to */
 
 const SPACES = ['RAM', 'code', 'EEPROM', 'DSP'];
@@ -15,8 +17,16 @@ export const hex = (bytes) => Array.from(bytes, (b) => b.toString(16).toUpperCas
 const at = (space, address) => `${SPACES[space] ?? `space ${space}`} ${space === 3 ? `c(${(address >> 2).toString(16).padStart(2, '0')})` : address.toString(16).toUpperCase().padStart(3, '0')}`;
 const isRequest = (m) => m.length >= 9 && m[0] === 0xF0 && m[1] === 0 && m[2] === 0x20 && m[3] === 0x32 && m[5] === 7 && m[6] === 0x48;
 
-/** A read of the unit's memory, or the answer to one: the page sends these many times a second. @param {ArrayLike<number>} m */
-export const isRead = (m) => (isRequest(m) && m[7] === 1) || (isReply(m) && m[7] === 0x41);
+/** Traffic in bulk, which would push everything else out: the page's reads of the unit's memory, many a second, and the blocks of a transfer
+ *  (a DSP program, setups), with their answers. @param {ArrayLike<number>} m */
+export function isBulk(m) {
+  const reply = isReply(m);
+  if (!reply && !isRequest(m)) return false;
+  const op = m[7] & (reply ? 0x3F : 0x7F);
+  return op === 1 || op === 10 || (op === 2 && m[8] === 2 && (m[9] | m[10] << 7 | m[11] << 14) < 0x3E8);
+}
+/** The most bytes of one message that are kept: the rest of a long one is told by its size. */
+const KEPT = 80;
 
 /** @param {ArrayLike<number>} m */
 function sysex(m) {
@@ -33,7 +43,11 @@ function sysex(m) {
     return `Monitor: ${what}${op === 10 ? ` ${m[8]}` : ''}`;
   }
   const r = /** @type {any} */ (parse(m));
-  if (!r) return isReply(m) ? `Monitor: answer ${m[7] & 0x3F}` : 'SysEx';
+  if (m.length === 8 && m[1] === 0 && m[2] === 0x20 && m[3] === 0x32 && m[6] === 0x40) return 'Original firmware: who is there?';
+  if (m.length === 8 && m[1] === 0 && m[2] === 0x20 && m[3] === 0x32 && m[6] === 0x4F) return 'Original firmware: send the memory';
+  if (isIdentity(m)) return 'Original firmware: here';
+  if (isDump(m)) return `Original firmware: memory dump, ${m.length} bytes`;
+  if (!r) return isReply(m) ? `Monitor: answer ${m[7] & 0x3F}` : 'Unknown SysEx';
   switch (r.op) {
     case 'ping': return `Monitor: firmware ${r.version} build ${r.build}, flags ${r.flags}`;
     case 'peek': return `Monitor: ${at(r.space, r.addr)} holds ${hex(r.data)}`;
@@ -47,7 +61,7 @@ function sysex(m) {
 export function describe(m, { ch303, drum, program, kit }) {
   const status = m[0];
   if (status === 0xF0) return sysex(m);
-  if (status >= 0xF0) return REAL_TIME[/** @type {keyof typeof REAL_TIME} */ (status)] ?? 'System message';
+  if (status >= 0xF0) return REAL_TIME[/** @type {keyof typeof REAL_TIME} */ (status)] ?? 'Unknown system message';
   const channel = (status & 15) + 1;
   const drums = channel === drum && !!PROGRAMS[program]?.kit;
   const part = drums ? 'drums' : channel === ch303 ? '303' : '';
@@ -84,17 +98,25 @@ export class MidiLog {
     this.entries = [];
     this.size = 0;
     this.paused = false;
-    /** Also the page's own reads and their answers. */
-    this.reads = false;
+    /** Also the bulk (isBulk). */
+    this.bulk = false;
+    /** Messages of it that were left out. */
+    this.hidden = 0;
     /** @type {(() => void) | null} */
     this.onchange = null;
   }
 
   /** @param {boolean} out @param {ArrayLike<number>} bytes @param {Context} context */
   add(out, bytes, context) {
-    if (this.paused || (!this.reads && isRead(bytes))) return;
-    this.entries.push({ at: Date.now(), out, bytes: Uint8Array.from(bytes), text: describe(bytes, context) });
-    this.size += bytes.length;
+    if (this.paused) return;
+    if (!this.bulk && isBulk(bytes)) {
+      this.hidden++;
+      this.onchange?.();
+      return;
+    }
+    const kept = Uint8Array.from(bytes).slice(0, KEPT);
+    this.entries.push({ at: Date.now(), out, bytes: kept, length: bytes.length, text: describe(bytes, context) });
+    this.size += kept.length;
     while (this.size > this.limit && this.entries.length > 1) this.size -= /** @type {Entry} */ (this.entries.shift()).bytes.length;
     this.onchange?.();
   }
@@ -102,6 +124,29 @@ export class MidiLog {
   clear() {
     this.entries = [];
     this.size = 0;
+    this.hidden = 0;
     this.onchange?.();
   }
+}
+
+/** A port that puts every message through another one into the log, whoever uses it.
+ *  @param {import('./webmidi.js').Port} port @param {MidiLog} log @param {() => Context} context @returns {import('./webmidi.js').Port} */
+export function listenIn(port, log, context) {
+  /** @type {import('./webmidi.js').Port} */
+  const through = {
+    name: port.name,
+    send(bytes) {
+      port.send(bytes);
+      log.add(true, bytes, context());
+    },
+    close: () => port.close(),
+    onmessage: null,
+    onclose: null,
+  };
+  port.onmessage = (m) => {
+    log.add(false, m, context());
+    through.onmessage?.(m);
+  };
+  port.onclose = () => through.onclose?.();
+  return through;
 }

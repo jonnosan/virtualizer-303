@@ -276,8 +276,6 @@ export class Unit extends EventTarget {
     /** The unit's setups. */
     this.setups = new Setups(this);
 
-    /** Called with every message: out, bytes, what the unit is set to (midilog.js). @type {((out: boolean, bytes: ArrayLike<number>, context: import('./midilog.js').Context) => void) | null} */
-    this.tap = null;
     this._high = [];
     this._low = [];
     this._job = null;
@@ -315,16 +313,10 @@ export class Unit extends EventTarget {
   /** Everything goes out here. @param {ArrayLike<number>} bytes */
   _write(bytes) {
     this.port.send(bytes);
-    this._tap(true, bytes);
     this._keepNote(bytes);
     const drum = bytes[0] < 0xC0 && (bytes[0] & 15) === this.settings.drum - 1;
     this._wireFree = Math.max(this._wireFree, now()) + (drum ? DRUM_MS : bytes.length * BYTE_MS);
     if (this._job) this._behind += bytes.length;
-  }
-
-  /** Show a message to whoever listens in (`tap`). @param {boolean} out @param {ArrayLike<number>} bytes */
-  _tap(out, bytes) {
-    this.tap?.(out, bytes, { ch303: this.settings.ch303, drum: this.settings.drum, program: this.program, kit: this.kit });
   }
 
   /** Remember which notes are on, to end them when the page lets go. @param {ArrayLike<number>} bytes */
@@ -351,7 +343,6 @@ export class Unit extends EventTarget {
     if (this.closed || !this.identified || this._lost) return;
     try {
       this.port.send(bytes);
-      this._tap(true, bytes);
     } catch { /* the port is gone, and the page with it */ }
   }
 
@@ -454,7 +445,6 @@ export class Unit extends EventTarget {
   /** @param {Uint8Array} m */
   _receive(m) {
     if (this.closed) return;
-    this._tap(false, m);
     const reply = wire.parse(m);
     if (!reply) return void this._emit('message', { bytes: m });
     const job = this._job;

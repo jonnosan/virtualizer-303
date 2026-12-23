@@ -20,7 +20,7 @@ from app_page import ROOT, open_app, serve, start_demo, tab, until
 sys.path.insert(0, str(ROOT))
 import make_site  # noqa: E402
 
-VIEWS = ['play', 'drums', 'sequencer', 'modulation', 'setups', 'lab', 'midi', 'help']
+VIEWS = ['play', 'drums', 'sequencer', 'modulation', 'setups', 'lab', 'midi', 'install', 'help']
 REPO = 'https://github.com/jonnosan/virtualizer-303'
 
 

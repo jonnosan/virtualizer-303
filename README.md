@@ -46,11 +46,10 @@ sequences in the host program come out the same: [SOURCE.md](SOURCE.md#what-foll
 ## Web editor
 
 **<https://vp303.jamtronix.com>** shows every control of the firmware on one page: the sound, the drum kits, the sequencer, the LFOs, the
-setups (also as files), a live copy of the front panel, and a lab for DSP programs of your own, which can also store one in the unit.
+setups (also as files), a live copy of the front panel, a MIDI log, [installing the firmware](https://vp303.jamtronix.com/#install) and going back, and a lab for DSP programs of your own, which can also store one in the unit.
 
 - **With the unit** it needs Chrome or Edge on a computer, and a MIDI interface connected in both directions: the page reads the
-  unit over MIDI. Allow the page to use MIDI devices when the browser asks. It is made for builds 2 to 4, the early
-  ones included, and offers what the unit's build has.
+  unit over MIDI. Allow the page to use MIDI devices when the browser asks.
 - **Without the unit** press "Start the demo unit": it runs this firmware on an emulated unit in the browser, with sound. It has no
   live input and hears no other MIDI device.
 - There is nothing to install, and the page sends nothing anywhere: it talks to your unit and keeps its data in your browser.
@@ -64,7 +63,7 @@ Its source is in [web/](web/), with a [README](web/README.md) of its own.
 | [MANUAL.md](MANUAL.md) | The user manual: panel, sounds, sequencer, every MIDI message, MIDI implementation chart |
 | [INSTALL.md](INSTALL.md) | Burning and fitting the chip, first power-on, going back to the original |
 | [SOURCE.md](SOURCE.md) | How the source is organised and how to build and test it |
-| [firmware/](firmware/) | The images to burn, with their checksums. They are build 4 ([Status](#status)) |
+| [firmware/](firmware/) | The images to burn, with their checksums ([what was tested](#status)) |
 | [web/README.md](web/README.md) | The web editor: how to serve, test and change it |
 | [web/docs/dsp-program-format.md](web/docs/dsp-program-format.md) | The file format of the DSP programs that the web editor's lab loads |
 | [THIRD_PARTY.md](THIRD_PARTY.md) | Parts from other projects and their licences |
@@ -78,21 +77,18 @@ you load your backup or do a factory reset, which brings back the factory preset
 
 ## Status
 
-Version 3.03. The chip identifies itself as `DSP1000P fw 3.03 b4`, and its SysEx ping reports build 4 ([how to tell it
-from earlier builds named b3](MANUAL.md#which-build-is-it)).
-
-Build 3 was tested on one unit, as the table says. Reports from others are welcome.
+Version 3.03, tested on one unit, as the table says. Reports from others are welcome.
 
 | What | How |
 |---|---|
-| Voices of programs 0-4, both kits of programs 1 and 3, the clap, the pans, both outputs | on the real unit: played over MIDI, recorded, and compared with a simulation of the DSP. Average levels within 1 dB, the noise of the clap within 2 dB |
+| Voices of programs 0-4 and 6, both kits of programs 1 and 3, the clap, the pans, both outputs | on the real unit: played over MIDI, recorded, and compared with a simulation of the DSP. Average levels within 1 dB, the noise of the clap within 2 dB |
 | Program 5: storing, choosing, playing, removing | on the real unit, the same way: one synth program with three sets of values, levels within 1 dB |
 | Tempo, MIDI clock, start, stop, a clock that disappears | on the real unit |
 | Saving and loading setups 1-7 | on the real unit, over MIDI |
 | Fast program changes, long dense MIDI streams | on the real unit (see [Known limits](MANUAL.md#known-limits)) |
-| The web editor | on the real unit, all but a DSP program that starts at power-on |
-| Live input and FX mode, left input | on the real unit with a test tone, with build 2 |
-| Keys, wheel, lights as hardware | on the real unit, with build 2: every key, both wheel directions, every key light and both ladders |
+| The web editor | on the real unit, all but a DSP program that starts at power-on, reading the presets from the original firmware and sending them back |
+| The live input as an effect and gated by notes and the sequencer (programs 9 and 10) | on the real unit with a test tone. Between notes it falls by 70 dB or more |
+| Keys, wheel, lights as hardware | on the real unit: every key, both wheel directions, every key light and both ladders |
 | What each panel page and key does, display labels, messages | in the emulator; on the real unit only partly |
 | Setup 0 coming back after a power cycle | in the emulator only |
 | Likeness to a real TB-303, TR-606 or TR-808 | not compared side by side with the originals |

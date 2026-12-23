@@ -1,5 +1,6 @@
 /** MIDI log: the last messages between the page and the unit, in hex and in words. @module ui/views/midi */
 import { hex } from '../../midilog.js';
+import { PAGE_VERSION } from '../status.js';
 import { h, say, toast } from '../dom.js';
 
 const two = (n, w = 2) => String(n).padStart(w, '0');
@@ -9,7 +10,7 @@ function clock(at) {
   return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}.${two(d.getMilliseconds(), 3)}`;
 }
 /** @param {import('../../midilog.js').Entry} e */
-const cells = (e) => [clock(e.at), e.out ? 'to unit' : 'from unit', hex(e.bytes), e.text];
+const cells = (e) => [clock(e.at), e.out ? 'to unit' : 'from unit', hex(e.bytes) + (e.length > e.bytes.length ? ` ... ${e.length} bytes in all` : ''), e.text];
 
 /** @param {import('../app.js').App} app */
 export function build(app) {
@@ -21,6 +22,7 @@ export function build(app) {
   const box = h('div', { class: 'midi-box', tabIndex: 0, role: 'region', 'aria-label': 'Messages' }, h('table', { class: 'midi-log' },
     h('thead', {}, h('tr', {}, ['Time', 'Way', 'Hex', 'Meaning'].map((x) => h('th', { scope: 'col' }, x)))), body), empty);
   const size = h('span', { class: 'quiet' });
+  const hidden = h('p', { class: 'midi-hidden quiet' });
   let visible = false;
   let timer = 0;
 
@@ -40,7 +42,8 @@ export function build(app) {
       body.append(row);
     }
     empty.hidden = midi.entries.length > 0;
-    say(size, `${midi.size} of ${midi.limit} bytes`);
+    say(size, `${midi.size.toLocaleString('en')} of ${midi.limit.toLocaleString('en')} bytes`);
+    say(hidden, midi.hidden ? `${midi.hidden.toLocaleString('en')} messages not shown: the page reading the unit's memory, and blocks of transfers` : '');
     if (atEnd) box.scrollTop = box.scrollHeight;
   }
   midi.onchange = () => { if (visible && !timer) timer = window.setTimeout(draw, 100); };
@@ -53,15 +56,17 @@ export function build(app) {
   const clear = h('button', { type: 'button', class: 'btn', onclick: () => midi.clear() }, 'Clear');
   const copy = h('button', { type: 'button', class: 'btn', onclick: async () => {
     try {
-      await navigator.clipboard.writeText(midi.entries.map((e) => cells(e).join('\t')).join('\n'));
+      await navigator.clipboard.writeText([
+        `virtualizer-303 editor, version ${PAGE_VERSION}; ${app.unit?.firmware ? `firmware ${app.unit.firmware.version} build ${app.unit.firmware.build}${app.demo ? ' (demo unit)' : ''}` : 'no unit connected'}; ${navigator.userAgent}`,
+        ...(midi.hidden ? [`${midi.hidden} messages in bulk not shown`] : []), ...midi.entries.map((e) => cells(e).join('\t'))].join('\n'));
       toast(`${midi.entries.length} messages copied`);
     } catch {
       toast('The browser did not allow copying.', 'error');
     }
   } }, 'Copy');
-  const reads = h('input', { type: 'checkbox', onchange: () => { midi.reads = reads.checked; } });
+  const reads = h('input', { type: 'checkbox', onchange: () => { midi.bulk = reads.checked; } });
   const el = h('div', { class: 'view midi' }, h('section', { class: 'group' }, h('h3', {}, 'MIDI log', h('span', { class: 'group-why quiet' }, 'What this page sends and what the unit answers. The page does not hear what other devices send to the unit.')),
-    h('div', { class: 'midi-tools' }, pause, clear, copy, h('label', { class: 'midi-reads' }, reads, 'Show the page\'s own reads (many a second)'), size), box));
+    h('div', { class: 'midi-tools' }, pause, clear, copy, h('label', { class: 'midi-reads' }, reads, 'Show every message, also the page\'s own reads (many a second)'), size), hidden, box));
   return { el, show: (/** @type {boolean} */ on) => {
     visible = on;
     if (on) draw();

@@ -10,5 +10,6 @@ export const LINKS = Object.freeze({
   install: `${FILES}/INSTALL.md`,
   licence: `${FILES}/LICENSE`,
   thirdParty: `${FILES}/web/THIRD_PARTY.md`,
+  background: 'https://github.com/jonnosan/jtx-undocumented-midi-details/tree/main/dsp1000p',
   dspFormat: `${FILES}/web/docs/dsp-program-format.md`,
 });

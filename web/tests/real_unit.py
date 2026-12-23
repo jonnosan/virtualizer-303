@@ -17,7 +17,7 @@ import test_app as T
 from app_page import serve, until
 
 NAMES = ('play', 'rest_of_play', 'keyboard', 'panel', 'programs', 'drums', 'sequencer', 'modulation', 'lfo_on_a_drum', 'channels', 'blocked_channels',
-         'notes_end', 'setups', 'lab', 'kit_choice', 'clap_in_the_sequencer', 'store_what_the_knobs_say')
+         'notes_end', 'setups', 'lab', 'kit_choice', 'clap_in_the_sequencer', 'store_what_the_knobs_say', 'duo_and_picks', 'midi_log')
 PORT, BACKUP = sys.argv[1], pathlib.Path(sys.argv[2])
 WORDS = ' '.join(sys.argv[3:])
 
@@ -42,10 +42,11 @@ def fresh(page):
       await u.poke(2, 0x3E8, [1]); await u.poke(2, 0x3F9, [10]); await wait(100);      // the channels, first of all
       send(0xB0, 104, 0); send(0xB0, 123, 0); send(0xC0, 0); await wait(400);
       for (let n = 0; n < 8; n++) if ((await u.peek(2, n * 48, 1))[0] === 0xD5) await u.setups.erase(n);
+      await u.poke(2, 0x180, [0]); await wait(200);                                      // no program 5 (all of it is put back at the end)
       await u.romload(); await wait(200);
       for (const [k, v] of [[88, 0], [87, 0], [86, 0], [89, 127], [90, 52], [94, 64], [92, u.features.calm ? 26 : 0], [95, 0], [102, 0], [103, 0], [105, 46],
         [108, 0], [112, 0], [106, 0], [110, 0], [107, 64], [111, 64], [109, 0], [113, 0], [114, 0], [115, 0], [116, 0], [119, 0]]) { send(0xB0, k, v); await wait(8); }
-      await wait(2600); }''')
+      await wait(2600); await u.poke(0, 0x3F, [0]); await wait(100); }''')              # the display as before the first key
 
 
 def main():

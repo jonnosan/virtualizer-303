@@ -393,6 +393,7 @@ def stored_program() -> dict:
 def main() -> None:
     boot = board()
     v = {
+        'files': {name: digest for digest, name in (x.split() for x in (FW / 'firmware/SHA256SUMS').read_text().splitlines())},
         'image': hashlib.sha256(IMAGE).hexdigest(), 'id': IMAGE[0x30:IMAGE.index(b' ', 0x30 + len(ID))].decode(),
         'frames': frames(), 'replies': replies(), 'curves': curves(), 'drums': drums(), 'patterns': patterns(),
         'pages': [dict(label=p.label, slot=p.slot, max=p.max, eeprom=p.eeprom, virtual=p.virtual, signed=p.signed,

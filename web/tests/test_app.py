@@ -19,7 +19,7 @@ from playwright.sync_api import sync_playwright
 
 from app_page import NO_REAL_MIDI, ROOT, open_app, serve, start_demo, tab, until
 
-VIEWS = ['play', 'drums', 'sequencer', 'modulation', 'setups', 'lab', 'midi', 'help']
+VIEWS = ['play', 'drums', 'sequencer', 'modulation', 'setups', 'lab', 'midi', 'install', 'help']
 
 # A Web MIDI with two interfaces: one leads nowhere, one to what MODE says: the demo unit, another firmware, or silence.
 FAKE_MIDI = '''
@@ -758,14 +758,14 @@ def test_kit_choice(page):
     page.wait_for_timeout(300)
     assert [m[1:] for m in sent(page)][-1] == [0xB9, 21, 121]
     tab(page, 'play')
-    assert page.inner_text('[data-program="1"]').count('808') == 2 and '808' in text(page, '.bar-program')
+    assert page.get_attribute('[data-program="7"]', 'aria-checked') == 'true' and text(page, '.bar-program') == 'Program 7: 303 saw + 808'
     # on its page at the panel
     for _ in range(30):
         if page.evaluate("virtualizer.display.page") == 'bo':
             break
         page.click('[data-key="EDIT B"]')
         page.wait_for_timeout(200)
-    until(page, "document.querySelector('.caption').textContent === 'Page bo: Kit of programs 1 and 3'")
+    until(page, "document.querySelector('.caption').textContent === 'Page bo: Kit of programs 1 and 3 (CC 119)'")
     page.wait_for_timeout(1000)
     assert page.evaluate('virtualizer.display.text') == '1'
     page.locator('.wheel').focus()
@@ -836,7 +836,7 @@ def test_store(page):
     tab(page, 'lab')
     saw_synth(page)
     side = page.inner_text('.lab-side')
-    assert 'None is stored' in side and 'takes 299 of 616 bytes, without the 50 reads' in side, side
+    assert 'None is stored' in side and 'takes 299 of 616 bytes.' in side, side
     assert page.input_value('[aria-label="Name in the unit"]') == 'SAW SYNT'
     page.fill('[aria-label="Name in the unit"]', 'Saw!')
     store(page)
@@ -978,7 +978,6 @@ def test_early_build(page):
     page.context.route('**/firmware-3.03-plain.bin', lambda route: route.fulfill(body=EARLY.read_bytes(), content_type='application/octet-stream'))
     start_demo(page)
     assert page.evaluate('[virtualizer.unit.firmware.flags, virtualizer.features.calm]') == [0, False], 'not the early image'
-    assert 'an early one' in text(page, '.bar-firmware')
     assert not page.locator('[data-program="5"]').is_visible()
     assert knob(page, 'osc2Level').get_attribute('aria-valuenow') == '0'
     knob(page, 'osc2Level').focus()
@@ -1441,6 +1440,109 @@ def test_phone(page):
     assert page.locator('.pk').first.get_attribute('data-note') == '48'
     page.set_viewport_size({'width': 1280, 'height': 900})
     until(page, "document.querySelectorAll('.pk.white').length === 22")
+
+
+def test_duo_and_picks(page):
+    """Program 6 has two kits on the desk in turn, 7 to 10 are chosen like the others, and the words under the display say it."""
+    start_demo(page)
+    page.click('[data-program="6"]')
+    until(page, 'virtualizer.program === 6')
+    tab(page, 'drums')
+    assert page.get_attribute('[data-side=R]', 'aria-checked') == 'true'
+    record(page)
+    page.click('.pad[data-voice=kick]')
+    page.click('[data-side=L]')
+    page.click('.pad[data-voice=kick]')
+    assert [m[1:3] for m in sent(page)] == [[0x99, 36], [0x90, 36]], sent(page)
+    drag(page, knob(page, '808l.snare.tune'), 0, -40)
+    page.wait_for_timeout(300)
+    assert sent(page)[-1][1:3] == [0xB0, 25] and page.locator('[data-param="808l.snare.tune"] .cc').inner_text() == 'CC 25'
+    tab(page, 'sequencer')
+    assert '808 drums' in text(page, '.pattern.bass h3') and page.locator('.pattern.bass .hit-cell').count() == 64
+    tab(page, 'play')
+    for n, name in ((10, 'Gated input'), (9, 'Input effect'), (8, '303 square + 808'), (0, '303')):
+        page.click(f'[data-program="{n}"]')
+        until(page, f"virtualizer.pick === {n} && document.querySelector('.bar-program').textContent === 'Program {n}: {name}'")
+        until(page, f"document.querySelector('[data-program=\"{n}\"]').ariaChecked === 'true'")
+    page.click('[data-key="ENGINE L"]')
+    until(page, "document.querySelector('.caption').textContent === 'Program 0: 303'")
+    page.click('[data-key="EQ HI"]')
+    until(page, "document.querySelector('.caption').textContent === 'Page rE: Resonance (CC 71)'")
+
+
+def test_midi_log(page):
+    """What goes out and comes in, in hex and in words, without the page's own reads unless asked."""
+    start_demo(page)
+    tab(page, 'midi')
+    page.evaluate("() => { virtualizer.set('resonance', 101); virtualizer.noteOn(33, 110); }")
+    rows = page.locator('.midi-log tbody tr')
+    until(page, "document.querySelector('.midi-log').textContent.includes('Filter, resonance: 80 %')")
+    assert 'B0 47 65' in page.inner_text('.midi-log') and 'note on A1, velocity 110' in page.inner_text('.midi-log') and 'read' not in page.inner_text('.midi-log')
+    until(page, "document.querySelector('.midi-hidden').textContent.includes('not shown')")
+    page.check('.midi-reads input')
+    until(page, "document.querySelector('.midi-log').textContent.includes('holds')")
+    page.wait_for_timeout(2500)
+    assert page.evaluate('virtualizer.midi.size') <= 2048
+    page.click('.midi >> text=Pause')
+    page.wait_for_timeout(300)
+    n = rows.count()
+    page.wait_for_timeout(500)
+    assert rows.count() == n > 5
+    page.click('.midi >> text=Clear')
+    until(page, "!document.querySelector('.midi-log tbody tr')")
+
+
+def test_firmware_view(page):
+    """From a unit with its original firmware to the new one and back, on the make-believe unit, with what can go wrong."""
+    page.click('text=Show me how')
+    page.wait_for_selector('.install')
+    assert page.locator('.step').count() == 9 and page.locator('.step >> text=Read the presets').is_disabled()
+    page.click('text=Try the steps on a demo unit')
+    trouble = page.locator('.demo-tools select')
+    trouble.select_option('silent')
+    page.click('text=Read the presets')
+    page.wait_for_selector('.result.bad >> text=Nothing answered')
+    trouble.select_option('cut')
+    page.click('text=Read the presets')
+    page.wait_for_selector('.result.bad >> text=not whole')
+    trouble.select_option('none')
+    with page.expect_download() as d:
+        page.click('text=Read the presets')
+    dump = pathlib.Path(d.value.path()).read_bytes()
+    assert d.value.suggested_filename.startswith('demo-not-for') and len(dump) == 1184 and dump[:4] == bytes((0xF0, 0, 0x20, 0x32))
+    page.wait_for_selector('.result.good >> text=is saved')
+    for name in ('dsp1000p-303-3.03-27c512.bin', 'dsp1000p-303-3.03-27c256.bin'):
+        with page.expect_download() as d:
+            page.click(f'text=Save {name}')
+        assert pathlib.Path(d.value.path()).read_bytes() == (ROOT.parent / 'firmware' / name).read_bytes(), name
+    page.click('text=Ask the unit')
+    page.wait_for_selector('.result.bad >> text=The original firmware answers')
+    page.click('text=Pretend the new chip is in')
+    page.click('text=Ask the unit')
+    page.wait_for_selector('.result.good >> text=Firmware 3.03 answers')
+    page.click('text=Read the presets')
+    page.wait_for_selector('.result.bad >> text=already has firmware 3.03')
+    # and back
+    page.click('button >> text=Put the original chip back')
+    page.locator('.install input[type=file]').set_input_files({'name': 'x.syx', 'mimeType': 'application/octet-stream', 'buffer': dump[:900]})
+    page.wait_for_selector('.result.bad >> text=not a memory dump')
+    assert not page.locator('text=Send it to the unit').is_visible()
+    page.locator('.install input[type=file]').set_input_files({'name': 'mine.syx', 'mimeType': 'application/octet-stream', 'buffer': dump})
+    page.wait_for_selector('.result.good >> text=mine.syx is a whole dump')
+    page.click('text=Send it to the unit')
+    yes(page, 'Send')
+    page.wait_for_selector('.result.good >> text=The file is sent')
+    # on to the page itself
+    page.click('text=Pretend the new chip is in')
+    page.click('text=Ask the unit')
+    page.click('text=Open the demo unit')
+    until(page, "virtualizer.state === 'on'", 30)
+    # from Help straight to the way back
+    tab(page, 'help')
+    assert 'Jonno' in page.locator('.help .group', has_text='Credits').inner_text() and page.locator('.help h3', has_text='Credits').count() == 1
+    page.click('.help >> text=Going back to the original firmware')
+    until(page, "document.querySelector('.step:last-of-type')?.getBoundingClientRect().top < 300")
+    assert 'Disconnect it' in page.inner_text('.install'), 'while the page has a unit'
 
 
 def test_another_firmware_after_silence(page):

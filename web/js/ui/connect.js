@@ -45,7 +45,7 @@ export function buildBar(app, host) {
     for (const e of [info, quiet, leave]) e.hidden = !on;
     sound.hidden = !on || !app.demo;
     if (!on) return;
-    say(about, `Firmware ${unit.firmware?.version} build ${unit.firmware?.build}${unit.firmware?.build === 3 && !unit.features.calm ? ', an early one' : ''}`);
+    say(about, `Firmware ${unit.firmware?.version}`);
     say(program, app.lab ? `DSP lab: ${app.lab.name}` : `Program ${app.pick}: ${app.programName(app.pick)}`);
     program.classList.toggle('lab', !!app.lab);
     if (document.activeElement !== ch303.select) ch303.select.value = String(unit.settings.ch303);
@@ -258,9 +258,12 @@ export function buildWelcome(app) {
   draw();
   const yours = h('section', { class: 'way' }, h('h2', {}, 'Your unit', badge('connect')), ports, BUILD_NOTE && h('p', { class: 'build-note' }, BUILD_NOTE));
   const demos = h('section', { class: 'way' }, h('h2', {}, 'Demo unit'), h('p', {}, 'No hardware needed. The real firmware runs on an emulated unit in this browser, with sound. It has no live input and hears no other MIDI device; the rest of this page works on it.'), demo);
+  const stock = h('section', { class: 'way' }, h('h2', {}, 'My unit still has its original firmware'),
+    h('p', {}, 'New firmware means a new chip in the unit. The page takes you through it: saving your presets, the file for the chip, fitting it, and the way back.'),
+    h('button', { type: 'button', class: 'btn large', onclick: () => { location.hash = '#install'; } }, 'Show me how'));
   const el = h('div', { class: 'view welcome' }, h('h1', {}, 'Play a DSP1000P as a bass synth and drum machine'),
     h('p', { class: 'lead' }, 'For units with firmware 3.03: every control, the drum kits, the sequencer, the LFOs and the setups, on one page.'), failure,
-    h('div', { class: 'ways' }, midi.supported() ? [yours, demos] : [demos, yours]),   // what works here first
+    h('div', { class: 'ways' }, midi.supported() ? [yours, demos, stock] : [demos, yours, stock]),   // what works here first
     h('p', { class: 'about' }, 'The page and the firmware are open source: ', h('a', { href: LINKS.repo, target: '_blank', rel: 'noopener' }, 'virtualizer-303 on GitHub'),
       ', with the ', h('a', { href: LINKS.install, target: '_blank', rel: 'noopener' }, 'installing guide'), ' and the ', h('a', { href: LINKS.manual, target: '_blank', rel: 'noopener' }, 'manual'), '.'));
   return { el };

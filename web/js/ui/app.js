@@ -8,7 +8,7 @@
 import { FIRMWARE, Unit } from '../unit.js';
 import { createDemoPort } from '../demo/demo.js';
 import * as midi from '../webmidi.js';
-import { MidiLog } from '../midilog.js';
+import { MidiLog, listenIn } from '../midilog.js';
 import { DUO_PROGRAM, NO_FEATURES, PICKS, PROGRAMS, USER_PROGRAM, defaultOf, kitOf, kitPlays, paramByCC, paramById } from '../params.js';
 import { lookAtStore, pendingStore } from '../dsp/store.js';
 import * as upload from '../dsp/upload.js';
@@ -117,6 +117,8 @@ export class App extends EventTarget {
     this.elsewhere = false;
     /** Called when the page lets go of the unit, to end what sounds outside of the Unit's own notes. @type {(() => void) | null} */
     this.lastWords = null;
+    /** What the Firmware view shows first: 'back' = going back. @type {string | null} */
+    this.installPart = null;
     /** A long job has the unit. */
     this.busy = false;
     /** @type {Set<Scope>} */
@@ -215,6 +217,14 @@ export class App extends EventTarget {
     }
   }
 
+  /** The same port, with everything through it going into the MIDI log. @param {import('../webmidi.js').Port} port @returns {import('../webmidi.js').Port} */
+  listenIn(port) {
+    return listenIn(port, this.midi, () => {
+      const { unit } = this;
+      return { ch303: unit?.settings.ch303 ?? 1, drum: unit?.settings.drum ?? 10, program: this.program, kit: this.kit };
+    });
+  }
+
   _connecting() {
     this.state = 'connecting';
     this.failure = null;
@@ -235,6 +245,7 @@ export class App extends EventTarget {
    * @param {import('../webmidi.js').Port} port @param {any} [options]
    */
   async _begin(port, options) {
+    port = this.listenIn(port);
     // One tab for one unit: two would take each other's answers, and one could write where the other is at work.
     const name = `virtualizer-303.unit.${port.name}`;
     let release = await takeLock(name);
@@ -253,7 +264,6 @@ export class App extends EventTarget {
       } catch { /* nothing kept */ }
     }
     const unit = new Unit(port, options);
-    unit.tap = (out, bytes, context) => this.midi.add(out, bytes, context);
     let closed = false;
     unit.addEventListener('closed', () => {
       closed = true;
@@ -423,12 +433,12 @@ export class App extends EventTarget {
         this.startedInstalled();
       } else if (this.lab) this.labEnded();       // the unit has started with its own program
     });
-    on('replaced', async ({ version, build, ok }) => {
+    on('replaced', async ({ version, ok }) => {
       if (!ok) {
         this._gone('Another firmware answers now', [`After a silence something else answers: it says that it is version ${version}. This page works with firmware 3.03 only.`]);
         return void unit.close();
       }
-      toast(`Firmware ${version} build ${build} answers now`);
+      toast(`Firmware ${version} answers now`);
       if (!this.busy) await this.readKept(unit).catch(() => {});
       this._emit('notice');
       this._emit('setups');
@@ -565,7 +575,7 @@ export class App extends EventTarget {
     const p = paramById(id);
     if (!this.unit) return 'Not connected.';
     if (id === 'waveform' && FIXED_WAVE[this.program] !== undefined) return `Always ${p.format(FIXED_WAVE[this.program]).toLowerCase()} here.`;
-    if (p.needs && !this.features[p.needs]) return 'This unit\'s build of the firmware does not have it.';
+    if (p.needs && !this.features[p.needs]) return 'The firmware in this unit does not have it.';
     if (!p.programs.includes(this.program)) {
       const words = this.programWords(p.programs);
       return `Only in program${/\D/.test(words) ? 's' : ''} ${words}.`;

@@ -9,7 +9,8 @@ import * as stored from '../../js/stored.js';
 import { Reassembler, listPorts, openPort } from '../../js/webmidi.js';
 import { EARLIER_PAGES, KEYS, PAGES, RefusedError, SPACE, TimeoutError, UnidentifiedError, Unit, VerifyError, decodeDisplay } from '../../js/unit.js';
 import { createDemoPort } from '../../js/demo/demo.js';
-import { MidiLog, describe } from '../../js/midilog.js';
+import { MidiLog, describe, listenIn } from '../../js/midilog.js';
+import * as stock from '../../js/stock.js';
 import { FakePort } from './fake-port.js';
 
 const V = await (await fetch('vectors.json')).json();
@@ -1023,7 +1024,7 @@ tests['midilog: words, size and what is left out'] = async () => {
   for (const [bytes, text] of [[[0x90, 33, 110], 'Ch 1 (303): note on A1, velocity 110'], [[0x90, 33, 0], 'Ch 1 (303): note off A1'], [[0x80, 33, 0], 'Ch 1 (303): note off A1'],
     [[0x99, 36, 100], 'Ch 10 (drums): note on C2, kick, velocity 100'], [[0xB0, 71, 101], 'Ch 1 (303): CC 71 = 101  Filter, resonance: 80 %'],
     [[0xB9, 22, 64], 'Ch 10 (drums): CC 22 = 64  Kick, decay: 65 ms'], [[0xB4, 71, 1], 'Ch 5: CC 71 = 1'], [[0xC0, 7], 'Ch 1 (303): program 7  303 saw + 808'], [[0xF8], 'Clock'],
-    [[0xE0, 0, 64], 'Ch 1 (303): pitch bend 0'], [[0xF0, 1, 2, 0xF7], 'SysEx'], [wire.ping(), 'Monitor: ping'], [wire.peek(2, 0x3E8, 4), 'Monitor: read 4 from EEPROM 3E8'],
+    [[0xE0, 0, 64], 'Ch 1 (303): pitch bend 0'], [[0xF0, 1, 2, 0xF7], 'Unknown SysEx'], [stock.DUMP, 'Original firmware: send the memory'], [wire.ping(), 'Monitor: ping'], [wire.peek(2, 0x3E8, 4), 'Monitor: read 4 from EEPROM 3E8'],
     [wire.poke(3, 4 * 0x4C, [0x80, 0, 0, 1]), 'Monitor: write 80 00 00 01 to DSP c(4c)'], [wire.poke(0, 0x54, [0xFD]), 'Monitor: turn the wheel by -3']]) {
     same(describe(bytes, at), text, text);
   }
@@ -1032,23 +1033,60 @@ tests['midilog: words, size and what is left out'] = async () => {
   for (let i = 0; i < 50; i++) log.add(true, [0x90, i, 1], at);
   same([log.size, log.entries.length, log.entries.at(-1).bytes[1]], [99, 33, 49], 'the newest');
   log.add(true, wire.peek(0, 0, 4), at);
-  same(log.entries.length, 33, 'reads are left out');
-  log.reads = true;
+  log.add(true, wire.poke(2, 0x180, [1, 2, 3, 4]), at);
+  same([log.entries.length, log.hidden], [33, 2], 'reads and blocks are left out, and counted');
+  log.bulk = true;
   log.add(true, wire.peek(0, 0, 4), at);
   ok(log.size <= 100 && log.entries.at(-1).text.includes('read 4'), 'or kept');
   log.paused = true;
   log.add(true, [0xF8], at);
   ok(log.entries.at(-1).bytes.length > 1, 'paused');
   log.clear();
-  same([log.size, log.entries.length], [0, 0], 'cleared');
-  const unit = await demo();
-  const seen = [];
-  unit.tap = (out, bytes) => seen.push([out, hex(bytes)]);
+  same([log.size, log.entries.length, log.hidden], [0, 0, 0], 'cleared');
+  log.paused = false;
+  log.add(false, stock.pack(new Uint8Array(1024)), at);
+  same([log.size, log.entries[0].length], [80, 1184], 'a long one by its size');
+  log.clear();
+  const inner = createDemoPort();
+  await inner.ready;
+  const unit = new Unit(listenIn(inner, log, () => at), { timeout: 600, eepromTimeout: 800 });
+  await unit.connect();
+  log.clear();
   unit.cc(70, 5);
   await unit.ping();
+  const seen = log.entries.map((e) => [e.out, hex(e.bytes)]);
   same(seen.slice(0, 2), [[true, 'b04605'], [true, hex(wire.ping())]], 'out');
   ok(seen.at(-1)[0] === false && seen.at(-1)[1].startsWith('f000203200070840'), 'in');
   unit.close();
+};
+
+tests['stock: the dump, the chip files, who is there'] = async () => {
+  const memory = Uint8Array.from({ length: 1024 }, (_, i) => (i * 73 + (i >> 3)) & 0xFF);
+  const dump = stock.pack(memory);
+  same([dump.length, stock.dumpProblem(dump), hex(stock.unpack(dump).slice(0, 1024))], [stock.DUMP_LENGTH, null, hex(memory)], 'there and back');
+  ok(stock.dumpProblem(dump.slice(0, 900)) && stock.dumpProblem([...dump.slice(0, 900), 0xF7]).includes('not whole') && stock.dumpProblem([1, 2]), 'cut');
+  const bad = dump.slice();
+  bad[1180] ^= 8;
+  ok(stock.dumpProblem(bad).includes('end mark') && !stock.isDemoDump(dump), 'damaged');
+  for (const image of stock.IMAGES) {
+    const file = await stock.imageFile(image);                      // (it checks the SHA-256)
+    same([file.length, file.reduce((a, b) => a + b, 0).toString(16).toUpperCase().padStart(8, '0')], [32768 * image.copies, image.sum], image.name);
+  }
+  same(Object.fromEntries(stock.IMAGES.map((x) => [x.name, x.sha256])), V.files, 'as in firmware/SHA256SUMS');
+  const unit = new stock.StockDemo();
+  same(await stock.whoIsThere(unit, 60), { kind: 'stock' }, 'the original');
+  const own = await stock.ask(unit, stock.DUMP, stock.isDump, 2000);
+  same([stock.dumpProblem(own), stock.isDemoDump(own)], [null, true], 'its dump');
+  unit.trouble = 'cut';
+  ok(stock.dumpProblem(await stock.ask(unit, stock.DUMP, stock.isDump, 2000)), 'breaks off');
+  unit.trouble = 'none';
+  unit.send(dump);
+  same(hex(unit.restored), hex(memory), 'given back');
+  unit.chip = '3.03';
+  same(await stock.whoIsThere(unit, 60), { kind: 'ours', version: '3.03', build: stock.IMAGE_BUILD }, 'the new one');
+  same(await stock.ask(unit, stock.DUMP, stock.isDump, 60), null, 'which gives no dump');
+  unit.trouble = 'silent';
+  same(await stock.whoIsThere(unit, 60), { kind: 'silent' }, 'nobody');
 };
 
 tests['firmware: every drum control and pan, with the monitor busy'] = async () => {

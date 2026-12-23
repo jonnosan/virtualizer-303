@@ -33,7 +33,7 @@ async function firmware() {
 }
 const PING = [0xF0, 0x00, 0x20, 0x32, 0x7F, 0x07, 0x48, 0x00, 0xF7];
 /** The answer to a ping says version 3.03, build 3. What follows that differs from build to build: it is not looked at. */
-const PING_REPLY = 'f000203200070840030303';
+const PING_REPLY = 'f000203200070840030304';
 const isPing = (msg, note) => same(hex(msg).slice(0, PING_REPLY.length), PING_REPLY, note);
 function peek(space, addr, n) {
   return [0xF0, 0, 0x20, 0x32, 0x7F, 7, 0x48, 1, space, addr & 0x7F, (addr >> 7) & 0x7F, addr >> 14, n, 0xF7];

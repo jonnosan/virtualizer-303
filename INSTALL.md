@@ -3,12 +3,14 @@
 The DSP1000P cannot be updated over MIDI. Its program is in a socketed 28-pin EPROM on the board behind the front panel, and
 new firmware means a new chip. Nothing in the unit is modified: put the original chip back and it is a DSP1000P again.
 
+The [web editor](https://vp303.jamtronix.com/#install) takes you through the same steps: it saves your presets over MIDI, offers the files with their
+checksums and asks the unit afterwards what is in it. A demo unit lets you try that first.
+
 **You do this at your own risk.** The unit runs on mains voltage inside. Switch it off, unplug the mains lead and wait a few
 minutes before you open it, and do not touch the power supply. If you are not used to working inside mains equipment, ask
 someone who is.
 
-What follows was done on one unit, with builds 2 to 4. Yours may differ in details. The present images are build 4
-([what was tested](README.md#status)).
+What follows was done on one unit ([what was tested](README.md#status)). Yours may differ in details.
 
 ## What you need
 
@@ -107,7 +109,7 @@ The [quick start](MANUAL.md#quick-start) goes on from here.
 3.03 looks for two bytes of its own beside the settings (0x3FA, 0x3FB). If they are not there, the settings are another firmware's, and it
 sets them right once: the 303's channel stays if it is 1 to 16, else it becomes 1; the drum channel stays if it is 1 to 16, else 10;
 program changes and control changes are received; the start-up switch is off. Then it writes the two bytes. The presets are not touched.
-It happens again after you load a memory dump that was made with the original firmware or with an earlier build.
+It happens again after you load a memory dump that was made with the original firmware.
 
 ### Nothing happens
 

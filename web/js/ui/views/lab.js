@@ -393,11 +393,11 @@ export function build(app, scope) {
     const { user } = app;
     const has = !!app.unit?.stored;
     say(storeState, has ? `Stored: ${user?.name || 'a program without a name'}${user ? `, ${user.instructions} instructions, ${user.bytes} of ${SIZE} bytes` : ''}. ${app.program === USER_PROGRAM ? 'It runs now.' : 'It does not run now.'}`
-      : 'None is stored. The unit can keep one program of your own next to its five; it needs no computer to play it.');
+      : 'None is stored. The unit can keep one program of your own beside the built-in ones; it needs no computer to play it.');
     const form = good() ? storedForm(compiled, startNow()) : null;
     const m = form && measure(form.words, form.start);
     say(storeSize, !m ? 'The program on this page has errors, so it cannot be stored.' : m.problems.length ? `The program on this page cannot be stored: ${m.problems.join('; ')}.`
-        : `The program on this page takes ${m.bytes} of ${SIZE} bytes${form?.dropped ? `, without the ${form.dropped} reads that only earlier builds need` : ''}.${app.installed ? ' Remove the program that starts at power-on first: it lies in the same place.' : ''}`);
+        : `The program on this page takes ${m.bytes} of ${SIZE} bytes.${app.installed ? ' Remove the program that starts at power-on first: it lies in the same place.' : ''}`);
     const ready = !!app.unit && !app.busy && !app.needsRepair && !app.elsewhere && !app.installed && !app.leftOver && !app.displaced;
     storeButton.disabled = !ready || !m || m.problems.length > 0;
     selectButton.disabled = !app.unit || app.busy || app.program === USER_PROGRAM;

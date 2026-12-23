@@ -38,25 +38,21 @@ the demo unit. No test touches a MIDI device. [tests/README.md](tests/README.md)
 
 takes pictures of every view into `shots/`.
 
-## Builds of the firmware
+## What the unit can do
 
-The page works with builds 2 and 3 of firmware 3.03, and with the early ones that also call themselves build 3. It asks the unit with a ping:
+The page asks the unit with a ping:
 
-- **The last byte of the answer** says what the build can do (`featuresOf` in `js/params.js`): 1 program 5 and writes that never spoil
-  others, 2 the max 606's clap, 4 the kit choice. Early builds answer 0. The page looks at each bit by itself, never at the whole answer, so
-  that a later build can add some. It shows only what the unit has.
-- **With a 0 there** the max 606 has its compressor in place of the clap (kit `max606c`), the display shows notes and has no page `bo`, and
-  the second oscillator is silent at power-on.
-- **In build 2** the SysEx monitor also works in the memory that keeps some drum pans, so the page sends those again behind its requests
-  (`_spoils` in `js/unit.js`).
+- **The last byte of the answer** says what the firmware can do (`featuresOf` in `js/params.js`): 1 program 5 and writes that never spoil
+  others, 2 the max 606's clap, 4 the kit choice, 8 program 6 and Program Changes 7 to 10. The page looks at each bit by itself, never at the whole answer, so
+  that a later version can add some. It shows only what the unit has.
 
-The demo unit runs the released build 3: `assets/firmware-3.03-plain.bin` is `../firmware/dsp1000p-303-3.03-27c256.bin` with bits 3 and 4
+The demo unit runs the released image: `assets/firmware-3.03-plain.bin` is `../firmware/dsp1000p-303-3.03-27c256.bin` with bits 3 and 4
 of every byte exchanged, the same as the `build/plain.bin` that `../build.py` writes. After a change to the firmware replace it and write the
 tests' data again ([tests/README.md](tests/README.md)).
 
 ## What has been tried on a real unit
 
-`tests/real_unit.py` passed on a real unit with build 3. Following a MIDI clock and the live input were tried with build 2.
+`tests/real_unit.py` passed on a real unit. Following a MIDI clock and the live input were tried by hand.
 
 Whatever has only run on the demo unit carries a small "untested" label in the page. The labels come from one table,
 `js/ui/status.js`: after a test on the hardware set that feature's `tested` to `true`.
@@ -67,6 +63,7 @@ Whatever has only run on the demo unit carries a small "untested" label in the p
 |---|---|
 | `js/wire.js`, `js/webmidi.js` | the monitor's SysEx frames; Web MIDI ports |
 | `js/unit.js` | the unit: requests one at a time, notes and controls, display, keys, setups |
+| `js/midilog.js`, `js/stock.js` | the MIDI log: what is kept and each message in words; the unit with its original firmware: backup, files for the chip, a make-believe unit |
 | `js/params.js`, `js/patterns.js`, `js/setup.js`, `js/stored.js` | every control with its range and meaning, the kits, what each build can do; the patterns; the format of a setup, and of the stored program 5 |
 | `js/demo/` | the demo unit: 8051, board and DSP, in a worker |
 | `js/dsp/` | the DSP lab: assembler, checks, program packages ([docs/dsp-program-format.md](docs/dsp-program-format.md)), upload, program 5 (`store.js`), locks between tabs |

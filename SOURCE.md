@@ -22,7 +22,7 @@ Everything for both chips is in the EPROM image and is built from this tree. The
 
 ## What follows the original firmware
 
-The 8051 program is new, the routines that drive the board included. In build 3 those were written again from a description
+The 8051 program is new, the routines that drive the board included. Those were written from a description
 of the hardware: the ports, the EEPROM's and the DSP's bus signals, the key codes and the times each part needs. What the
 hardware fixes is of course the same as in the original: port addresses, the DSP's command bytes and their order, key codes, the
 baud rate.
@@ -59,7 +59,7 @@ exchanged in every byte.
     pip install pytest numpy
     python -m pytest tests
 
-The tests need SDCC too, since they build the image first. There are 1,010; all pass on the released source. In one process
+The tests need SDCC too, since they build the image first. There are 1,088; all pass on the released source. In one process
 they take well over an hour: install `pytest-xdist` and add `-n auto` to spread them over the processor's cores.
 
 | Files | What they run |
@@ -140,11 +140,11 @@ they take well over an hour: install `pytest-xdist` and add `-n auto` to spread 
 | EPROM address | Holds |
 |---|---|
 | 0x0000 | Vectors; the ID string at 0x0030 |
-| 0x0044-0x21B4 | Code |
-| 0x21B5-0x2397 | Note table, boot DSP program, font, pages, keys, lights |
-| 0x2398-0x324F | The five DSP programs, 3 bytes an instruction |
-| 0x3250-0x7DF7 | Tempo, LFO, pattern, start-value, drum and curve tables |
-| 0x7DF8-0x7FFF | Free: 520 bytes, filled with 0xFF |
+| 0x0044-0x241F | Code |
+| 0x2420-0x2602 | Note table, boot DSP program, font, pages, keys, lights |
+| 0x2603-0x34BA | The five DSP programs, 3 bytes an instruction |
+| 0x34BB-0x7F18 | Tempo, LFO, pattern, start-value, drum and curve tables |
+| 0x7F19-0x7FFF | Free: 231 bytes, filled with 0xFF |
 
 | EEPROM address | Holds |
 |---|---|
@@ -297,7 +297,7 @@ setting needs a value in the settings file.
    value of the `Pr` page and of `PROG` in `SOUND`. (Numbers 5 to 10 are taken: `prog_pick` decides what a number means.)
 3. In `fw303.asm` let `prog_pick` choose it. If it has no 303 voice, add it to the check at the top of `put_note`. If it has drums, look at
    `get_kit`, `DRUMMAP` and `STEPVOICES`.
-4. Free some room: a full program takes 774 bytes and its start values 5 bytes each, and 520 bytes are free. The largest
+4. Free some room: a full program takes 774 bytes and its start values 5 bytes each, and 231 bytes are free. (A program made of parts of another one, as number 6, needs far less.) The largest
    tables are the drum curves (`DRUMTAB`) and the voice curves (`VTAB`).
 
 **To try a DSP program on a unit without burning a chip** load it by SysEx: ops 09, 0A and 0B
