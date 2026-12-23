@@ -9,6 +9,7 @@ import * as stored from '../../js/stored.js';
 import { Reassembler, listPorts, openPort } from '../../js/webmidi.js';
 import { EARLIER_PAGES, KEYS, PAGES, RefusedError, SPACE, TimeoutError, UnidentifiedError, Unit, VerifyError, decodeDisplay } from '../../js/unit.js';
 import { createDemoPort } from '../../js/demo/demo.js';
+import { MidiLog, describe } from '../../js/midilog.js';
 import { FakePort } from './fake-port.js';
 
 const V = await (await fetch('vectors.json')).json();
@@ -73,7 +74,7 @@ tests['wire: the replies of the running firmware'] = () => {
     }
   }
   const p = wire.parse(unhex(V.replies[0].reply));
-  same([p.version, p.build, P.featuresOf(p.flags)], ['3.03', 3, { user: true, clap: true, box: true, calm: true }], 'ping');
+  same([p.version, p.build, P.featuresOf(p.flags)], ['3.03', 4, { user: true, clap: true, box: true, duo: true, calm: true }], 'ping');
   same(new TextDecoder().decode(wire.parse(unhex(V.replies[1].reply)).data), `${V.id} `, 'the ID string');
   return `${V.replies.length} replies`;
 };
@@ -148,10 +149,11 @@ tests['webmidi: a pair becomes a port'] = async () => {
 };
 
 /** What the image of the vectors can do. */
-const FULL = P.featuresOf(7);
+const FULL = P.featuresOf(15);
 
 // ---- params.js against the firmware ----------------------------------------------------------------------------------
-const P303 = P.PARAMS.filter((p) => p.channel === '303' && p.cc !== null);
+const P303 = P.PARAMS.filter((p) => p.channel === '303' && p.cc !== null && !p.kit);
+const LEFT = P.PARAMS.filter((p) => p.kit === '808l');          // program 6's 808, on the 303's channel
 const PDRUM = P.PARAMS.filter((p) => p.channel === 'drum' && p.cc !== null);
 
 tests['params: every CC the firmware acts on, and no other'] = () => {
@@ -163,6 +165,7 @@ tests['params: every CC the firmware acts on, and no other'] = () => {
       const want = new Set(P303.map((p) => p.cc));
       want.delete(123); // changes nothing while no note is held
       if (r.program % 5) want.delete(88);
+      if (r.program === 6) for (const p of LEFT) want.add(p.cc);
       same(list(acts), list(want), `program ${r.program}, 303`);
     } else {
       const want = PDRUM.filter((p) => p.kit === kit).map((p) => p.cc);
@@ -304,8 +307,8 @@ tests['params: notes of the kits'] = () => {
     same(tidy(P.DRUM_NOTES[k]), tidy(want[k]), k);
   }
   same(P.DRUM_NOTES['808s'], P.DRUM_NOTES[606], 'the small 808 has the 606\'s notes');
-  same(P.PROGRAMS.map((p) => (p.kit ? kits.indexOf(p.kit) + 1 : 0)), [...V.drums.kitOf, 0], 'the kit of every program');
-  same([0, 1, 2, 3, 4, 5].map((n) => P.kitOf(n, true, FULL)), [null, '808s', '808', '808s', 'max606', null], 'with the 808 chosen');
+  same(P.PROGRAMS.map((p) => (p.kit ? kits.indexOf(p.kit) + 1 : 0)), V.drums.kitOf, 'the kit of every program');
+  same([0, 1, 2, 3, 4, 5, 6].map((n) => P.kitOf(n, true, FULL)), [null, '808s', '808', '808s', 'max606', null, '606'], 'with the 808 chosen');
   same([0, 1, 2, 3, 4, 5].map((n) => P.kitOf(n, true)), [null, '606', '808', '606', 'max606c', null], 'in earlier builds');
   same(P.ACCENT_VELOCITY.max606, V.drums.accentVelocity, 'accent');
 };
@@ -945,7 +948,7 @@ async function demo() {
 tests['firmware: sound, keys, wheel and display'] = async () => {
   const unit = await demo();
   const sound = await unit.readSound();
-  same([unit.firmware.version, unit.firmware.build, unit.features, sound.program, sound.running], ['3.03', 3, FULL, 0, false], 'hello');
+  same([unit.firmware.version, unit.firmware.build, unit.features, sound.program, sound.running], ['3.03', 4, FULL, 0, false], 'hello');
   for (const p of P.paramsFor(0)) if (p.default !== null && p.addr) same(sound.values[p.id], p.default, p.id);
   same((await unit.readDisplay()).text, '--', 'idle');
   for (const [id, v] of [['cutoff', 100], ['osc2Semitones', 71], ['lfo1Speed', 99], ['delaySync', 72], ['fxMode', 127], ['bassRandom', 5]]) unit.set(id, v);
@@ -971,6 +974,80 @@ tests['firmware: sound, keys, wheel and display'] = async () => {
   await sleep(60);
   ok(!(await unit.readSound()).running, 'stopped');
   same((await unit.readSound()).overflow, 0, 'bytes lost');
+  unit.close();
+};
+
+tests['firmware: program 6 and its two kits'] = async () => {
+  const unit = await demo();
+  ok(await unit.programChange(6), 'chosen');
+  same([(await unit.readSound()).program, unit.kit], [6, '606'], 'it runs');
+  const [left, right] = ['808l', '606'].map((kit) => P.paramsFor(6, unit.kit).filter((p) => p.kit === kit));
+  same([left.length, right.length], [11, 11], 'the controls');
+  left.forEach((p, i) => unit.set(p.id, 30 + i));
+  right.forEach((p, i) => unit.set(p.id, 80 + i));
+  const { values } = await unit.readSound();
+  left.forEach((p, i) => same(values[p.id], 30 + i, p.id));
+  right.forEach((p, i) => same(values[p.id], 80 + i, p.id));
+  const word = async (slot) => new DataView((await unit.peek(SPACE.DSP, 4 * slot, 4)).buffer).getUint32(0);
+  const level = (kit) => V.drums.ccs.find((c) => c.kit === kit && c.cc === 20).table;
+  same([await word(0x99), await word(0x59)], [level(4)[30 >> 1], level(1)[80 >> 1]], 'the kicks\' levels in the DSP');
+  same(await word(0x9B), 0, 'no hit yet');
+  unit.noteOn(36, 100);
+  ok(await word(0x9B) > 0 && await word(0x5B) === 0, 'a kick on the 808 only');
+  await unit.programChange(1);
+  await unit.programChange(6);
+  same((await unit.readSound()).values['808l.kick.level'], 64, 'reset by a program change');
+  same((await unit.readSound()).overflow, 0, 'bytes lost');
+  unit.close();
+};
+
+tests['firmware: Program Changes 7 to 10'] = async () => {
+  const unit = await demo();
+  const state = async () => {
+    const s = await unit.readSound();
+    return [s.program, s.kit, s.values.fxMode > 0, s.gated, s.values.inputLevel];
+  };
+  for (const [n, want] of [[7, [1, '808s', false, false, 0]], [1, [1, '606', false, false, 0]], [8, [3, '808s', false, false, 0]], [9, [0, null, true, false, 127]],
+    [10, [0, null, false, true, 127]], [0, [0, null, false, false, 0]], [10, [0, null, false, true, 127]], [3, [3, '606', false, false, 0]]]) {
+    ok(await unit.programChange(n), `sent ${n}`);
+    const at = [unit.program, unit.kit];
+    same(await state(), want, `after ${n}`);
+    same(at, want.slice(0, 2), `known at once, ${n}`);
+  }
+  await fails(() => unit.programChange(11), RangeError, 'there is no 11');
+  unit.close();
+};
+
+tests['midilog: words, size and what is left out'] = async () => {
+  const at = { ch303: 1, drum: 10, program: 1, kit: '606' };
+  for (const [bytes, text] of [[[0x90, 33, 110], 'Ch 1 (303): note on A1, velocity 110'], [[0x90, 33, 0], 'Ch 1 (303): note off A1'], [[0x80, 33, 0], 'Ch 1 (303): note off A1'],
+    [[0x99, 36, 100], 'Ch 10 (drums): note on C2, kick, velocity 100'], [[0xB0, 71, 101], 'Ch 1 (303): CC 71 = 101  Filter, resonance: 80 %'],
+    [[0xB9, 22, 64], 'Ch 10 (drums): CC 22 = 64  Kick, decay: 65 ms'], [[0xB4, 71, 1], 'Ch 5: CC 71 = 1'], [[0xC0, 7], 'Ch 1 (303): program 7  303 saw + 808'], [[0xF8], 'Clock'],
+    [[0xE0, 0, 64], 'Ch 1 (303): pitch bend 0'], [[0xF0, 1, 2, 0xF7], 'SysEx'], [wire.ping(), 'Monitor: ping'], [wire.peek(2, 0x3E8, 4), 'Monitor: read 4 from EEPROM 3E8'],
+    [wire.poke(3, 4 * 0x4C, [0x80, 0, 0, 1]), 'Monitor: write 80 00 00 01 to DSP c(4c)'], [wire.poke(0, 0x54, [0xFD]), 'Monitor: turn the wheel by -3']]) {
+    same(describe(bytes, at), text, text);
+  }
+  same(describe([0x90, 42, 9], { ...at, program: 6 }), 'Ch 1 (303): note on F#2, closed hat, velocity 9', 'program 6\'s other kit');
+  const log = new MidiLog(100);
+  for (let i = 0; i < 50; i++) log.add(true, [0x90, i, 1], at);
+  same([log.size, log.entries.length, log.entries.at(-1).bytes[1]], [99, 33, 49], 'the newest');
+  log.add(true, wire.peek(0, 0, 4), at);
+  same(log.entries.length, 33, 'reads are left out');
+  log.reads = true;
+  log.add(true, wire.peek(0, 0, 4), at);
+  ok(log.size <= 100 && log.entries.at(-1).text.includes('read 4'), 'or kept');
+  log.paused = true;
+  log.add(true, [0xF8], at);
+  ok(log.entries.at(-1).bytes.length > 1, 'paused');
+  log.clear();
+  same([log.size, log.entries.length], [0, 0], 'cleared');
+  const unit = await demo();
+  const seen = [];
+  unit.tap = (out, bytes) => seen.push([out, hex(bytes)]);
+  unit.cc(70, 5);
+  await unit.ping();
+  same(seen.slice(0, 2), [[true, 'b04605'], [true, hex(wire.ping())]], 'out');
+  ok(seen.at(-1)[0] === false && seen.at(-1)[1].startsWith('f000203200070840'), 'in');
   unit.close();
 };
 

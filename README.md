@@ -12,15 +12,21 @@ sequences in the host program come out the same: [SOURCE.md](SOURCE.md#what-foll
 
 ## Features
 
-- **Five programs**, chosen by Program Change or on the panel:
+- **Ten programs**, and one of your own, chosen by Program Change or on the panel:
 
 | Program Change (from 0 / from 1) | OUT L | OUT R |
 |---|---|---|
 | 0 / 1 | full 303 voice with drive and delay | second oscillator |
-| 1 / 2 | 303 voice, saw | 606 or 808 kit |
+| 1 / 2 | 303 voice, saw | 606 kit |
 | 2 / 3 | 808 kit, left | 808 kit, right |
-| 3 / 4 | 303 voice, square | 606 or 808 kit |
+| 3 / 4 | 303 voice, square | 606 kit |
 | 4 / 5 | big 606 kit with clap and drive, left | the same, right |
+| 5 / 6 | a program of your own | |
+| 6 / 7 | 808 kit | 606 kit, played and sequenced by itself |
+| 7 / 8 | 303 voice, saw | 808 kit |
+| 8 / 9 | 303 voice, square | 808 kit |
+| 9 / 10 | an effect: the live input through the 303's filter, drive and delay | |
+| 10 / 11 | the live input in place of the 303's oscillators, gated by the notes or the sequencer | |
 
 - **303 voice**: saw or square, resonant low-pass filter, filter envelope, accent that builds up over repeated accented
   notes, slide by overlapping notes, drive.
@@ -43,7 +49,7 @@ sequences in the host program come out the same: [SOURCE.md](SOURCE.md#what-foll
 setups (also as files), a live copy of the front panel, and a lab for DSP programs of your own, which can also store one in the unit.
 
 - **With the unit** it needs Chrome or Edge on a computer, and a MIDI interface connected in both directions: the page reads the
-  unit over MIDI. Allow the page to use MIDI devices when the browser asks. It is made for builds 2 and 3, the early
+  unit over MIDI. Allow the page to use MIDI devices when the browser asks. It is made for builds 2 to 4, the early
   ones included, and offers what the unit's build has.
 - **Without the unit** press "Start the demo unit": it runs this firmware on an emulated unit in the browser, with sound. It has no
   live input and hears no other MIDI device.
@@ -58,7 +64,7 @@ Its source is in [web/](web/), with a [README](web/README.md) of its own.
 | [MANUAL.md](MANUAL.md) | The user manual: panel, sounds, sequencer, every MIDI message, MIDI implementation chart |
 | [INSTALL.md](INSTALL.md) | Burning and fitting the chip, first power-on, going back to the original |
 | [SOURCE.md](SOURCE.md) | How the source is organised and how to build and test it |
-| [firmware/](firmware/) | The images to burn, with their checksums. They are build 3 ([Status](#status)) |
+| [firmware/](firmware/) | The images to burn, with their checksums. They are build 4 ([Status](#status)) |
 | [web/README.md](web/README.md) | The web editor: how to serve, test and change it |
 | [web/docs/dsp-program-format.md](web/docs/dsp-program-format.md) | The file format of the DSP programs that the web editor's lab loads |
 | [THIRD_PARTY.md](THIRD_PARTY.md) | Parts from other projects and their licences |
@@ -72,7 +78,7 @@ you load your backup or do a factory reset, which brings back the factory preset
 
 ## Status
 
-Version 3.03. The chip identifies itself as `DSP1000P fw 3.03 b3`, and its SysEx ping reports build 3 ([how to tell it
+Version 3.03. The chip identifies itself as `DSP1000P fw 3.03 b4`, and its SysEx ping reports build 4 ([how to tell it
 from earlier builds named b3](MANUAL.md#which-build-is-it)).
 
 Build 3 was tested on one unit, as the table says. Reports from others are welcome.

@@ -34,6 +34,7 @@ export const STATUS = {
   user: { what: 'storing a program of your own in the unit', tested: true },
   kitChoice: { what: 'the 808 kit of programs 1 and 3', tested: true },
   clap: { what: 'the max 606\'s clap', tested: true },
+  duo: { what: 'program 6, the 808 and the 606 together', tested: false },
   install: { what: 'a DSP program that starts at power-on', tested: false },
 };
 

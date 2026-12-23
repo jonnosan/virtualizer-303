@@ -117,7 +117,7 @@ PAGES = [
     Page('Sd', 10, 100, False, 'second oscillator detune, -50..+50 cents', True, True),
     Page('So', 11, 127, False, 'second oscillator level on OUT R', True),
     Page('SF', 12, 127, False, 'second oscillator level into the filter', True),
-    Page('Pr', 0, 5, False, 'program: 0 303, 1 303-lite saw + 606, 2 808, 3 303-lite square + 606, 4 max 606, 5 stored', True),
+    Page('Pr', 0, 10, False, 'program: 0 303, 1 303-lite saw + 606, 2 808, 3 303-lite square + 606, 4 max 606, 5 stored, 6 808 + 606, 7 = 1 and 8 = 3 with the 808, 9 = 0 in FX mode, 10 = 0 as a gate for the input', True),
     Page('bP', 1, 7, False, 'bass pattern', True, marks=True),
     Page('dP', 2, 7, False, 'drum pattern', True, marks=True),
     Page('bo', 13, 1, False, 'the drum box of programs 1 and 3: 0 606, 1 808', True),
@@ -191,9 +191,10 @@ BUTTON_SIZE = 3                     # key code, action, argument
 
 def page_programs(p: Page) -> int:
     """Bit n: MIDI program n responds to the page. A coefficient page: the program reads the coefficient the 8051 writes
-    for it. The others by what fw303.asm does with them. Program 5, the one in the EEPROM, has program 0's pages."""
+    for it. The others by what fw303.asm does with them. Program 5, the one in the EEPROM, has program 0's pages; 6 has no controls there."""
     n = _rom_page_programs(p)
-    return n | (n & 1) << USER_PROGRAM
+    duo = p.eeprom or p.label in ('Pr', 'tE', 'rc', 'bP', 'dP')                 # program 6: bP is the 808's drum pattern
+    return n | (n & 1) << USER_PROGRAM | duo << DUO_PROGRAM
 
 
 def _rom_page_programs(p: Page) -> int:
@@ -312,7 +313,7 @@ def curve_code(c: int) -> int:
 # STEPMS is saved less 50; of SEQSP and SEQF only the pattern (bits 4-6), of SEQF also bit 7, the kit of programs 1 and 3 (0 = 606,
 # as in setups from before there was a choice). Not saved: MIDI channels (settings of their own),
 # drum knobs and pans (most live in the DSP only), FX mode, running, held notes.
-SOUND = [(0x79, 5), (0x7A, 1), (0x7B, 48), (0x7C, 100), (0x7D, 127), (0x7E, 127),      # PROG, the second oscillator
+SOUND = [(0x79, 6), (0x7A, 1), (0x7B, 48), (0x7C, 100), (0x7D, 127), (0x7E, 127),      # PROG, the second oscillator
          (0x7F, 127), *((0x24 + i, 127) for i in range(17)),                           # INLEV; VALS, DLVL
          (0xC4, 127), (0xC5, 127), (0xC6, 8), (0x12, 200), (0x0A, 0x70), (0x0B, 0xF0),  # BSEED DSEED DSYNC STEPMS SEQSP SEQF
          (0xD1, 0xD4), (0xD2, 127), (0xD3, 127), (0xD7, 127),                          # LFO 1: target and shape, rate, depth, base
@@ -371,16 +372,20 @@ PROGRAMS = ('303 (tb303.asm)', '303-lite saw + 606 (tb303x606.asm)', '808 (tb808
             '303-lite square + 606 (tbsq606.asm)', 'max 606 (tbmax606.asm)')   # by MIDI program number
 NPROG = len(PROGRAMS)
 USER_PROGRAM = 5                            # the one in the EEPROM (fw303.asm p5_load, tests/user_program.py)
+DUO_PROGRAM = 6                             # 808 kit on OUT L, 606 kit on OUT R: made from program 1's words (fw303.asm duo_load)
 # program -> drum kit: 0 none, 1 the 606 (programs 1 and 3), 2 the 808, 3 max 606. fw303.asm get_kit.
-KIT_OF = (0, 1, 2, 1, 3)
+KIT_OF = (0, 1, 2, 1, 3, 0, 1)
 
 
 def source(mode: int) -> str:
     """The .asm text of MIDI program `mode`."""
     import gen_808
+    import gen_duo606
     import gen_lite606
     import gen_sq606
     import tb303
+    if mode == DUO_PROGRAM:
+        return gen_duo606.build()
     return [tb303.SOURCE.read_text, gen_lite606.build, lambda: gen_808.build()[0], gen_sq606.build,
             lambda: gen_max606.build()[0]][mode]()
 
@@ -398,6 +403,29 @@ def program_words(mode: int, swapped: bool = False) -> list[int]:
     if not 3 <= len(w) <= 258:
         raise SystemExit(f'program {mode}: {len(w)} words')
     return w
+
+
+def duo_inc(one: list[int]) -> list[str]:
+    """What duo_load and duo_init need to make program 6 (gen_duo606.py) from program 1's words `one` and start values. Checked here."""
+    import gen_duo606 as D
+    import tms57002asm as H
+    want = H.assemble(D.build())
+    kit = len(H.assemble('st0 diri plri diro plro sel m=2\nst1 movm\n' + D.G.kit())) - 2
+    at = len(one) - 5 - kit
+    pad = len(want) - 2 - 1 - 2 * kit - 5
+    saom, last = want[2 + pad], want[2 + pad + kit]
+    moved = [w + D.KIT_UP if w & 0xFF >= D.KIT_LOW else w for w in one[at:at + kit - 1]]
+    assert one[:2] + [0] * pad + [saom] + moved + [last] + one[at:] == want and 0 < pad and kit < 256
+    start = sorted(vinit(1))
+    first = next(i for i, s in enumerate(start) if s >= D.KIT_LOW)
+    reads_ = reads(D.build())
+    assert {s for s in reads_ if s < D.KIT_LOW} == {0x16, 0x45}, 'duo_init writes these two'
+    assert reads_ - {0x16, 0x45} == {s + up for s in start[first:] for up in (0, D.KIT_UP)}
+    lines = [f'DUO_PAD = {pad}', f'DUO_N = {kit - 1}', f'DUO_KIT = VOICE2 + {3 * at}', f'DUO_REST = {len(one) - at}', f'KIT_UP = 0x{D.KIT_UP:02X}',
+             f'KIT_LOW = 0x{D.KIT_LOW:02X}', f'DUO_INIT = VINIT2 + {5 * first}', f'DUO_INIT_N = {len(start) - first}']
+    for name, w in (('SAOM', saom), ('OUTL', last)):
+        lines += [f'DUO_{name}{i} = 0x{b:02X}' for i, b in enumerate(w.to_bytes(3, 'big'))]
+    return lines
 
 
 def voice_words() -> list[int]:
@@ -635,6 +663,7 @@ def voice_inc() -> str:
     progs = [program_words(i) for i in range(NPROG)]
     for i, w in enumerate(progs):
         lines += _program(f'VOICE{i + 1}', w, f'MIDI program {i}: {PROGRAMS[i]}')
+    lines += duo_inc(progs[1])
     lines.append('STEPTAB:                                ; CC 105 value -> ms per 16th step')
     for i in range(0, 128, 16):
         lines.append('        .db     ' + ','.join(str(step_ms(v)) for v in range(i, i + 16)))
@@ -645,7 +674,12 @@ def voice_inc() -> str:
     for p in PATTERNS:
         data = [x for step in parse_pattern(p) for x in step]
         lines.append('        .db     ' + ','.join(str(x) for x in data))
-    for i in range(NPROG):
+    one, three = vinit(1), vinit(3)                             # program 3's start values are program 1's and one more: one list
+    more = sorted(three.items() - one.items())
+    assert not one.items() - three.items()
+    for i in (0, 1, 2, 4):
+        if i == 1:
+            lines += _records('VINIT4', more)[1:] + [f'VINIT4_N = {len(three)}']
         lines += _records(f'VINIT{i + 1}', sorted(vinit(i).items()))
     lines.append('PROGTAB:                                ; per program: words hi lo, count lo hi, zero fill, VINIT hi lo, n')
     for i, w in enumerate(progs, 1):
@@ -676,6 +710,7 @@ def voice_inc() -> str:
     lines.append(f'KIT8_KK = {KIT8_KK}')
     lines.append(f'SLOT_KK = 0x{SLOT_KK:02X}')
     lines.append(f'SLOT_HHP = 0x{SLOT_HHP:02X}')
+    lines.append('SLOT_NOISE = 0x7E')
     tables_ = []
 
     def table(law, mid):

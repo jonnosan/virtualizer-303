@@ -52,7 +52,7 @@ def b(image):
     return boot(image, ms=2500)
 
 
-@pytest.mark.parametrize('n', range(5))
+@pytest.mark.parametrize('n', [0, 1, 2, 3, 4, 6])
 def test_every_key(b, n):
     program(b, n)
     for name in list(KC) + COMBOS:
@@ -66,7 +66,7 @@ def test_every_key(b, n):
         assert mode(b) == n, name                           # no key changes the program by itself
 
 
-@pytest.mark.parametrize('n', range(5))
+@pytest.mark.parametrize('n', [0, 1, 2, 3, 4, 6])
 def test_every_page_turned_both_ways(b, n):
     program(b, n)
     for i, page in enumerate(PAGES):
@@ -94,15 +94,18 @@ def test_every_page_turned_both_ways(b, n):
 
 def test_program_page(b):
     goto(b, 'Pr')
-    for want in (1, 2, 3, 4):
+    for want in (1, 2, 3, 4, 6):                            # (none stored: 5 is passed over)
         loads = len(b.dsp.loads)
         turn(b, 1)
         b.run_ms(900)
         assert mode(b) == want and len(b.dsp.loads) == loads + 1
-    turn(b, 1)                                              # clamped at 4
-    assert mode(b) == 4
-    for _ in range(4):
+    for want, kit in ((1, 0x80), (3, 0x80), (0, 0x80), (0, 0), (0, 0)):    # 7, 8: with the 808; 9: FX mode; 10: the last
+        turn(b, 1)
+        assert mode(b) == want and (b.iram[SEQF] if want else b.iram[SEQSP]) & 0x80 == kit
+    assert b.iram[0xCA] == 0
+    for _ in range(9):
         turn(b, -1)
+    assert not b.iram[SEQSP] & 0x80
     b.run_ms(900)
     assert mode(b) == 0
 
@@ -253,11 +256,13 @@ def test_random_panel_and_midi(image, seed):
     r = random.Random(seed)
     b = boot(image, ms=2500)
     codes = list(KC.values()) + COMBOS
-    n = seed % 5
+    n = [0, 1, 2, 3, 4, 6][seed % 6]
     program(b, n)
+    programs = b.watch[0x79] = []
     for _ in range(300):
         k = r.random()
         before = mode(b)
+        programs.clear()
         b.port.clear()
         if k < 0.35:
             press(b, r.choice(codes), r.choice([60, 200]))
@@ -267,11 +272,11 @@ def test_random_panel_and_midi(image, seed):
         else:
             b.midi_in(bytes(r.choice([[0x90, r.randrange(128), r.choice([0, 90, 127])], [0x80, 40, 0],
                                       [0xB0, r.randrange(70, 119), r.randrange(128)], [0xF8], [0xF8, 0xF8], [0xFA], [0xFC],
-                                      [0x99, r.choice([36, 38, 42, 46, 49]), r.choice([100, 127])], [0xC0, r.randrange(6)],
+                                      [0x99, r.choice([36, 38, 42, 46, 49]), r.choice([100, 127])], [0xC0, r.randrange(12)],
                                       [0xB0, r.choice([89, 90, 92, 94, 95]), r.randrange(128)], [0xB9, r.randrange(20, 55), r.randrange(128)]])))
             b.run_ms(r.choice([2, 20, 90]))
         after = mode(b)
-        if before == after:
+        if not programs:                                            # (a quick turn of the wheel can go through another one and back)
             bad = {s for s, _ in writes(b.port)} - reads(after)
             assert not bad, (before, [hex(x) for x in bad])
     assert b.max_sp <= 0xFB, hex(b.max_sp)

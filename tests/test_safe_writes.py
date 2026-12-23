@@ -137,7 +137,7 @@ def test_the_map_is_what_the_program_reads(image, how):
     assert read_map(b) == expected(WORDS) and {0x10, 0x11, 0x14, 0x51} <= read_map(b) and not {0x1B, 0x1F, 0x20} & read_map(b)
 
 
-@pytest.mark.parametrize('n', range(5))
+@pytest.mark.parametrize('n', [0, 1, 2, 3, 4, 6])
 def test_the_map_of_the_built_in_programs_sent_by_sysex(image, n):
     """All forms that occur in them, tb303's resonance through a pointer included."""
     w = B.program_words(n)
@@ -300,7 +300,7 @@ def test_pokes_to_any_slot_of_a_program_from_outside(image):
             assert dict(send(b, 0xB0, 70, 9))[0x14] == b.dsp.coef[0x14]
 
 
-@pytest.mark.parametrize('n', range(5))
+@pytest.mark.parametrize('n', [0, 1, 2, 3, 4, 6])
 def test_pokes_to_any_slot_of_the_built_in_programs(image, n):
     b = rom(image, with_slots({0: random_values(random.Random(n), n)}))
     for slot in range(0, 0xFF, 5):
@@ -378,7 +378,7 @@ def test_switching_among_all_kinds_at_random(image):
     for i in range(60):
         k = r.random()
         if k < 0.5:
-            b.midi_in(bytes([0xC0, r.randrange(6)]))
+            b.midi_in(bytes([0xC0, r.randrange(12)]))
         elif k < 0.75:
             b.midi_in(bytes([0xB0, 118, r.randrange(8)]))
         elif k < 0.85:

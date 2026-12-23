@@ -7,7 +7,7 @@ new firmware means a new chip. Nothing in the unit is modified: put the original
 minutes before you open it, and do not touch the power supply. If you are not used to working inside mains equipment, ask
 someone who is.
 
-What follows was done on one unit, with builds 2 and 3. Yours may differ in details. The present images are build 3
+What follows was done on one unit, with builds 2 to 4. Yours may differ in details. The present images are build 4
 ([what was tested](README.md#status)).
 
 ## What you need
@@ -31,10 +31,10 @@ Do this with the original chip still in.
 | 0x000-0x17F | the effect and variation numbers of all 100 presets, and the parameters of presets 1-23 | the eight setups |
 | 0x180-0x3E7 | the parameters of the other presets | [a program of your own](MANUAL.md#a-program-of-your-own), if you store one |
 | 0x3E8 | MIDI channel | MIDI channel of the 303 |
-| 0x3EA, 0x3EB | program change and controller switches | the same; read, never changed from the panel |
-| 0x3F9 | not used | MIDI channel of the drums |
+| 0x3EA, 0x3EB | program change and controller switches | the same; turned on at the first start |
+| 0x3F8-0x3FB | not used | start-up switch, MIDI channel of the drums, two bytes that mark the settings as 3.03's |
 
-Fitting the chip and playing it writes nothing there. **Saving a setup does**, and because of how the presets are laid out,
+The first start writes a few of the settings ([which](#what-the-first-start-does)), no presets. Playing writes nothing. **Saving a setup does**, and because of how the presets are laid out,
 even one saved setup spoils several of them. The saves start only when you press STORE twice or send CC 117. Changing a
 channel on the pages `Ch` and `dC` writes those settings. A program of your own is written only by a computer that sends it.
 
@@ -48,9 +48,7 @@ channel on the pages `Ch` and `dC` writes those settings. A program of your own 
    [background page](https://github.com/jonnosan/jtx-undocumented-midi-details/tree/main/dsp1000p) describes the command, the
    format, and how to load a dump back. The unit does not answer if its MIDI channel is set to `-` (off).
 2. While you are there, set the original firmware's MIDI menu (hold IN/OUT and STORE) for 3.03, which takes these settings
-   over: channel `c` = the channel you want for the 303, controllers `C` = 1, program changes `P` = 1. **With `C` or `P` at 0
-   or 2, 3.03 ignores control changes or program changes too**, and its panel has no page for them. (They can also be set
-   by SysEx later: see [Nothing happens](#nothing-happens).)
+   over: channel `c` = the channel you want for the 303. (You can also set it later, on 3.03's page `Ch`.)
 
 ## 2. Take the original chip out and read it
 
@@ -66,14 +64,14 @@ channel on the pages `Ch` and `dC` writes those settings. A program of your own 
 
 | Chip | File in [firmware/](firmware/) | Size | Checksum (sum of all bytes) |
 |---|---|---|---|
-| 27C512, W27C512 | `dsp1000p-303-3.03-27c512.bin` | 65,536 bytes | `0064E1FC` |
-| 27C256 | `dsp1000p-303-3.03-27c256.bin` | 32,768 bytes | `003270FE` |
+| 27C512, W27C512 | `dsp1000p-303-3.03-27c512.bin` | 65,536 bytes | `00643160` |
+| 27C256 | `dsp1000p-303-3.03-27c256.bin` | 32,768 bytes | `003218B0` |
 
 SHA-256:
 
 ```
-0a2f6ad41315dffe09aa278145e2ce31507214a41207901f760b2ed922492b39  dsp1000p-303-3.03-27c512.bin
-0b297ac274122dd46d580cb78d98d87086f8a3a5edbab3744451f13d45eb7fc7  dsp1000p-303-3.03-27c256.bin
+986de70c9166796d807681c299c9e9c01e2b14899aa3d9b8edaf116145e1589c  dsp1000p-303-3.03-27c512.bin
+690b7351b89620dcd6b34574f051dcc50068a865bc4ec0467d396704163338a2  dsp1000p-303-3.03-27c256.bin
 ```
 
 **Burn the files as they are.** The unit's board crosses data lines D3 and D4 on the way to the EPROM. These images are
@@ -103,6 +101,13 @@ The display shows ` 3.` for about 0.8 s, then ` 03` for about 0.8 s (3.03 in two
 Turn your monitors down, play a note on the 303's channel, and turn up slowly. OUT L plays the bass voice.
 
 The [quick start](MANUAL.md#quick-start) goes on from here.
+
+### What the first start does
+
+3.03 looks for two bytes of its own beside the settings (0x3FA, 0x3FB). If they are not there, the settings are another firmware's, and it
+sets them right once: the 303's channel stays if it is 1 to 16, else it becomes 1; the drum channel stays if it is 1 to 16, else 10;
+program changes and control changes are received; the start-up switch is off. Then it writes the two bytes. The presets are not touched.
+It happens again after you load a memory dump that was made with the original firmware or with an earlier build.
 
 ### Nothing happens
 

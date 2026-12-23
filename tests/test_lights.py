@@ -107,12 +107,12 @@ def test_the_keys_start_and_stop_it(image):
     assert lights(b)[1] == {'L1'}
 
 
-@pytest.mark.parametrize('n', range(5))
+@pytest.mark.parametrize('n', [0, 1, 2, 3, 4, 6])
 def test_random_pattern_lights(image, n):
     """Lit while one is selected, in the programs that have that part."""
     b = rom(image, ms=2000)
     send(b, 0xC0, n, ms=300)
-    bass, drums = n in (0, 1, 3), n != 0
+    bass, drums = n in (0, 1, 3, 6), n != 0                                 # (6: a drum pattern for its 808)
     send(b, 0xB0, 115, 5)
     assert lights(b)[0] == ({'EFFECT'} if bass else set())
     send(b, 0xB0, 116, 9)

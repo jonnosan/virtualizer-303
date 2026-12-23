@@ -1,5 +1,5 @@
 /** Sequencer: transport, the patterns as 16 steps, where it is. @module ui/views/sequencer */
-import { BASS_PATTERNS, DRUM_PATTERNS, KITS, PROGRAMS, noteName, paramById, randomBass } from '../../params.js';
+import { BASS_PATTERNS, DRUM_PATTERNS, DUO_PROGRAM, KITS, PROGRAMS, noteName, paramById, randomBass } from '../../params.js';
 import { choices, control } from '../controls.js';
 import { Keyboard } from '../keyboard.js';
 import { badge } from '../status.js';
@@ -43,12 +43,20 @@ function dots(steps) {
 /** A pattern in words. @param {import('../../params.js').BassStep[]} steps */
 const spoken = (steps) => steps.map((x) => (x ? x.name + (x.accent ? ' accent' : '') + (x.slide ? ' slide' : '') : 'rest')).join(', ');
 
+/** The big grid of a drum pattern. @param {HTMLElement} grid @param {import('../../params.js').DrumStep[]} steps @param {string[][]} rows
+ *  @param {boolean} accents */
+function drumRows(grid, steps, rows, accents) {
+  grid.setAttribute('aria-label', rows.map(([v, name]) => `${name}: ${steps.map((x, i) => (x[v] ? i + 1 : 0)).filter(Boolean).join(' ') || 'none'}`).join('. '));
+  fill(grid, rows.map(([v, name]) => [h('span', { class: 'drum-name' }, name), steps.map((x, i) =>
+    h('div', { class: `hit-cell${x[v] ? ' on' : ''}${accents && i % 4 === 0 ? ' loud' : ''}${i % 4 ? '' : ' beat'}`, 'data-step': i }))]));
+}
+
 /** @param {import('../app.js').App} app @param {import('../app.js').Scope} scope */
 export function build(app, scope) {
   // ---- transport
   const goText = h('span', {});
   const go = h('button', { type: 'button', class: 'go', onclick: () => app.toggleRun() },
-    h('span', { class: 'go-sign', 'aria-hidden': 'true' }), goText);
+    h('span', { class: 'go-sign', 'aria-hidden': 'true' }), goText, ' ', h('span', { class: 'cc' }, `CC ${paramById('run').cc}`));
   const clock = h('span', { class: 'clock' });
   const place = h('div', { class: 'place', 'aria-hidden': 'true' }, Array.from({ length: 16 }, (_, i) => h('i', { class: i % 4 ? '' : 'beat' })));
   const transpose = h('p', { class: 'hint' });
@@ -76,6 +84,7 @@ export function build(app, scope) {
    * @param {{title: string, builtIn: string, random: string, thumbs: Element[], grid: Element, noun: string, part: string}} o
    */
   function section({ title, builtIn, random, thumbs, grid, noun, part }) {
+    const name = h('span', {}, title);
     const why = h('span', { class: 'group-why' });
     const now = h('span', { class: 'pattern-name' });
     /** Choosing one kind ends the other: show that at once. */
@@ -101,16 +110,18 @@ export function build(app, scope) {
     const next = h('button', { type: 'button', class: 'btn small', 'aria-label': 'The next number', onclick: () => step(1) }, '+');
     const all = [...buttons, number, dice, prev, next];
     const pick = choices(buttons, { label: `${noun} pattern`, class: 'thumbs' });
-    const el = h('section', { class: `group pattern ${part}` }, h('h3', {}, title, badge('patterns'), now, why), grid,
+    const el = h('section', { class: `group pattern ${part}` }, h('h3', {}, name, badge('patterns'), ' ', h('span', { class: 'cc' }, `CC ${paramById(builtIn).cc}`), now, why), grid,
       h('div', { class: 'pattern-pick' }, pick.el,
-        h('div', { class: 'random' }, h('span', { class: 'label' }, 'Random'), h('div', { class: 'stepper' }, prev, number, next), dice)));
+        h('div', { class: 'random' }, h('span', { class: 'label' }, 'Random ', h('span', { class: 'cc' }, `CC ${paramById(random).cc}`)), h('div', { class: 'stepper' }, prev, number, next), dice)));
     scope.watch(() => {
       const n = app.value(random);
       const reason = app.reason(random);
       const silent = !paramById(random).programs.includes(app.program);
       pick.show(n ? -1 : app.value(builtIn));
       if (document.activeElement !== number) number.value = n ? String(n) : '';
-      const kit = part === 'drum' && app.features.box && (app.kit === '606' || app.kit === '808s') ? `, ${KITS[app.kit]}` : '';
+      const kit = app.program === DUO_PROGRAM ? (part === 'drum' ? ', OUT R' : ', OUT L')
+        : part === 'drum' && app.features.box && (app.kit === '606' || app.kit === '808s') ? `, ${KITS[app.kit]}` : '';
+      say(name, app.program !== DUO_PROGRAM ? title : part === 'drum' ? '606 drums' : '808 drums');
       say(now, (n ? `random #${n}` : `built-in ${app.value(builtIn)}`) + kit);
       say(why, !reason ? '' : silent ? `Silent here. ${reason}` : `It cannot be changed from here. ${reason}`);
       el.classList.toggle('off', silent);
@@ -135,6 +146,17 @@ export function build(app, scope) {
   let bassShown = '';
   scope.watch(() => {
     const n = app.value('bassRandom');
+    if (app.program === DUO_PROGRAM) {                         // the number picks one of the drum patterns, for the 808
+      const steps = drumSteps(app, true);
+      const key = `808 ${JSON.stringify(steps)}`;
+      if (key === bassShown) return;
+      bassShown = key;
+      drumRows(bassGrid, steps, VOICES.filter(([v]) => v !== 'clap'), false);
+      bassGrid.className = 'steps drum';
+      mark();
+      return;
+    }
+    bassGrid.className = 'steps bass';
     const steps = n ? randomBass(n) : BASS_PATTERNS[app.value('bassPattern') & 7];
     const key = spoken(steps);
     if (key === bassShown) return;
@@ -145,7 +167,7 @@ export function build(app, scope) {
         h('span', {}, x?.accent && h('i', { class: 'mark-accent', title: 'Accent' }, 'acc'), x?.slide && h('i', { class: 'mark-slide', title: 'Slides into the next step' }, 'sld'))))));
     mark();
   });
-  const bass = section({ title: 'Bass', builtIn: 'bassPattern', random: 'bassRandom', thumbs: BASS_PATTERNS.map((p) => roll(p, 6, 1.24, false)), grid: bassGrid, noun: 'Bass', part: 'bass' });
+  const bass = section({ title: 'Bass', builtIn: 'bassPattern', random: 'bassRandom', thumbs: BASS_PATTERNS.map((p, i) => h('span', { class: 'thumb-two' }, roll(p, 6, 1.24, false), dots(DRUM_PATTERNS[i]))), grid: bassGrid, noun: 'Bass', part: 'bass' });
 
   // ---- drums
   let drumShown = '';
@@ -156,13 +178,15 @@ export function build(app, scope) {
     const key = JSON.stringify([steps, accents, rows.length]);
     if (key === drumShown) return;
     drumShown = key;
-    drumGrid.setAttribute('aria-label', rows.map(([v, name]) => `${name}: ${steps.map((x, i) => (x[v] ? i + 1 : 0)).filter(Boolean).join(' ') || 'none'}`).join('. '));
-    fill(drumGrid, rows.map(([v, name]) => [h('span', { class: 'drum-name' }, name), steps.map((x, i) =>
-      h('div', { class: `hit-cell${x[v] ? ' on' : ''}${accents && i % 4 === 0 ? ' loud' : ''}${i % 4 ? '' : ' beat'}`, 'data-step': i }))]));
+    drumRows(drumGrid, steps, rows, accents);
     mark();
   });
   const drums = section({ title: 'Drums', builtIn: 'drumPattern', random: 'drumRandom', thumbs: DRUM_PATTERNS.map(dots), grid: drumGrid, noun: 'Drum', part: 'drum' });
-  scope.watch(() => drums.classList.toggle('no-clap', app.kit !== 'max606'));
+  scope.watch(() => {
+    drums.classList.toggle('no-clap', app.kit !== 'max606');
+    bass.classList.add('no-clap');
+    bass.classList.toggle('duo', app.program === DUO_PROGRAM);
+  });
 
   const keyboard = new Keyboard({ noteOn: (n, v) => app.noteOn(n, v), noteOff: (n) => app.noteOff(n), hint: () => keysHint(app) });
   scope.watch(() => keyboard.update());

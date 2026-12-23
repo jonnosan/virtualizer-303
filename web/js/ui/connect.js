@@ -46,7 +46,7 @@ export function buildBar(app, host) {
     sound.hidden = !on || !app.demo;
     if (!on) return;
     say(about, `Firmware ${unit.firmware?.version} build ${unit.firmware?.build}${unit.firmware?.build === 3 && !unit.features.calm ? ', an early one' : ''}`);
-    say(program, app.lab ? `DSP lab: ${app.lab.name}` : `Program ${app.program}: ${app.programName(app.program)}`);
+    say(program, app.lab ? `DSP lab: ${app.lab.name}` : `Program ${app.pick}: ${app.programName(app.pick)}`);
     program.classList.toggle('lab', !!app.lab);
     if (document.activeElement !== ch303.select) ch303.select.value = String(unit.settings.ch303);
     if (document.activeElement !== chDrum.select) chDrum.select.value = String(unit.settings.drum);

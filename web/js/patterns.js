@@ -114,6 +114,7 @@ const MAX = { ...SMALL, lt: [41, 43], ht: [48], cymbal: [49, 51] };
 export const DRUM_NOTES = Object.freeze({
   606: SMALL,
   '808s': SMALL,
+  '808l': SMALL,
   808: { kick: [36], snare: [38], clap: [39], closed: [42], open: [46], cowbell: [56], lt: [41], mt: [45], ht: [48],
     claves: [75], rim: [37] },
   max606: { ...MAX, clap: [39] },

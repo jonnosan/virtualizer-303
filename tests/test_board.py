@@ -351,8 +351,8 @@ def test_eeload_counts(image, words):
 
 # ---- time under load ------------------------------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize('program', range(5))
-def test_a_program_load_takes_under_7900_us(image, program):
+@pytest.mark.parametrize('program', [0, 1, 2, 3, 4, 6])
+def test_how_long_a_program_load_takes(image, program):
     b = boot(image, eeprom(marker=0xFF), ms=1000)
     at = {}
     cmd = b.dsp.command
@@ -364,10 +364,10 @@ def test_a_program_load_takes_under_7900_us(image, program):
     b.run_ms(100)
     words = build_fw303.program_words(program)
     assert b.dsp.loads[-1] == words + [0] * (258 - len(words))
-    assert at[0x6F] - at[0x66] < 7900
+    assert at[0x6F] - at[0x66] < (9300 if program == 6 else 7900)          # us; 6 is made while it is sent
 
 
-@pytest.mark.parametrize('program', range(5))
+@pytest.mark.parametrize('program', [0, 1, 2, 3, 4, 6])
 def test_no_midi_byte_is_lost_under_load(image, program):
     """Three seconds of a full MIDI line with the sequencer, an LFO, keys and the wheel."""
     r = random.Random(program)
@@ -431,4 +431,4 @@ def test_drum_floods(image, program, kind):
     if program in (1, 3):
         assert gone == 0
     b.take_tx()
-    assert ask(b, mon.ping()) == bytes([0x40, 3, 3, 3, 7])
+    assert ask(b, mon.ping()) == bytes([0x40, 3, 3, 4, 15])

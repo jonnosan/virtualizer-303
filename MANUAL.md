@@ -5,7 +5,7 @@ For a Behringer DSP1000P with firmware 3.03. To fit the firmware, see [INSTALL.m
 - [What it is](#what-it-is)
 - [Quick start](#quick-start)
 - [Inputs and outputs](#inputs-and-outputs)
-- [The five programs](#the-five-programs)
+- [The programs](#the-programs)
 - [The panel](#the-panel)
 - [The pages](#the-pages)
 - [Playing the 303](#playing-the-303)
@@ -53,7 +53,7 @@ sequencer and stores setups. The original effects and presets are not in this fi
 
 | Connector | Use |
 |---|---|
-| OUT L, OUT R | See [the five programs](#the-five-programs). In programs 0, 1 and 3 the two carry different instruments, so give each its own mixer channel |
+| OUT L, OUT R | See [the programs](#the-programs). In programs 0, 1 and 3 the two carry different instruments, so give each its own mixer channel |
 | IN L | The live input, program 0 only. Off until you raise its level |
 | IN R | Not used |
 | MIDI IN | Notes, control changes, program changes, clock, SysEx |
@@ -63,7 +63,7 @@ sequencer and stores setups. The original effects and presets are not in this fi
 The operating level switches at the back (+4 dBu / -10 dBV) work as before. They are easy to push in by accident: check
 them if one side is quiet.
 
-## The five programs
+## The programs
 
 Choose one by Program Change on the 303's channel, or on page `Pr`.
 
@@ -75,11 +75,20 @@ Choose one by Program Change on the 303's channel, or on page `Pr`.
 | 3 | 4 | 303 voice, square only | 606 or 808 kit, mono |
 | 4 | 5 | max 606 kit (eight voices, drive), left side | the same, right side |
 | 5 | 6 | [a program of your own](#a-program-of-your-own), if one is stored | |
+| 6 | 7 | [808 kit, mono](#two-kits-program-6), played on the 303's channel | 606 kit, mono, played on the drum channel |
+| 7 | 8 | program 1 with the 808 kit: 303 saw | 808 kit, mono |
+| 8 | 9 | program 3 with the 808 kit: 303 square | 808 kit, mono |
+| 9 | 10 | program 0 as an effect: the live input through filter, drive and delay ([FX mode](#live-input-and-fx-mode)) | |
+| 10 | 11 | program 0 with the live input in place of the oscillators: the notes gate it | |
 
-- Program Changes 6 to 127 (7 to 128) are ignored. So is 5 when no program is stored, and a change to the program that is
+7 to 10 are short cuts to a program with a setting: the page `Pr` shows them also when you get there by `bo`, `Fh` or a CC.
+"Program 1" below means 7 too, "program 3" also 8, and "program 0" also 9 and 10.
+
+
+- Program Changes 11 to 127 (12 to 128) are ignored. So is 5 when no program is stored, and a change to the program that is
   already running.
 - A change takes about 20 ms, to program 5 up to 0.19 s, with a click and a short gap. The sequencer runs on.
-- The 303's sound settings and the choice of kit are kept through a change. Drum controls and pans go back to their defaults, and
+- The 303's sound settings are kept through a change. 1 and 3 choose the 606 kit, 7 and 8 the 808. Drum controls and pans go back to their defaults, and
   the live input and FX mode are switched off.
 - The 303 voice in programs 1 and 3 has the same filter, envelopes, slide and drive as program 0. It has no delay,
   waveform switch, live input or second oscillator, and an accent there does not shorten the filter decay.
@@ -193,9 +202,9 @@ In the order EDIT B goes through them. The default is the value with no setup in
 | `Sd` | second oscillator: detune in cents | -50 to 50 | 0 | 0 | CC 94 |
 | `So` | second oscillator: level on OUT R | 0-127 | 26 | 0 | CC 92 |
 | `SF` | second oscillator: level into the filter | 0-127 | 0 | 0 | CC 95 |
-| `Pr` | program | 0-4; 0-5 when a program of your own is stored | 0 | all | Program Change |
-| `bP` | bass pattern | 0-7 | 0 | 0 1 3 | CC 102 |
-| `dP` | drum pattern | 0-7 | 0 | 1 2 3 4 | CC 103 |
+| `Pr` | program | 0-10; 5 is passed over when no program of your own is stored | 0 | all | Program Change |
+| `bP` | bass pattern; in program 6 the 808 kit's drum pattern | 0-7 | 0 | 0 1 3 6 | CC 102 |
+| `dP` | drum pattern | 0-7 | 0 | 1 2 3 4 6 | CC 103 |
 | `bo` | drum box of programs 1 and 3: 0 = 606, 1 = 808 | 0-1 | 0 | 1 3 | CC 119 |
 | `dS` | delay tied to the tempo, 0 = free | 0-8 | 0 | 0 | CC 114 |
 | `tE` | tempo in BPM | 60-199 | 125 | all | CC 105 |
@@ -301,19 +310,24 @@ Program 0 only, IN L only.
   hear the input alone through filter, drive and delay. Cutoff, resonance and LFOs work on it. Notes and the sequencer
   still trigger the filter envelope and the accent, and while a note sounds its velocity sets the level.
 
+- **Gated input** (program 10): both oscillators are silent and the input takes their place, so the notes shape it as they shape the 303:
+  it is heard only while a note sounds, with the filter envelope, the volume decay, accents and velocity. The sequencer's bass
+  pattern then chops the input in time. The pitch of a note does nothing. For short stabs turn the volume decay down (CC 79). Program Change 0, `Fh`, CC 88, a setup or any
+  other program ends it. Program 10 raises `In` to 127 by itself, as 9 does.
+
 Raise `In` in FX mode too, or there is nothing to hear. With the resonance above about 90 the filter whistles for as long
 as FX mode is on. Leave CC 79 alone in FX mode: it lets the volume decay again. A program change turns both the input and
 FX mode off. A setup keeps the input level but never FX mode.
 
 ## The drums
 
-Drums play on the drum channel (`dC`, 10 unless you change it) in programs 1 to 4. In program 0 there are none.
+Drums play on the drum channel (`dC`, 10 unless you change it) in programs 1 to 4 and 6. In program 0 there are none.
 
 ### Notes
 
 A dash means that the kit does not have that voice. In programs 1 and 3 the notes are the same [with the 808 kit](#606-or-808-in-programs-1-and-3).
 
-| Note | Name | 606 (programs 1, 3) | 808 (program 2) | Max 606 (program 4) |
+| Note | Name | 606 (programs 1, 3, 6) | 808 (program 2) | Max 606 (program 4) |
 |---|---|---|---|---|
 | 36 | C2 | kick | kick | kick |
 | 37 | C#2 | - | rim shot | - |
@@ -343,8 +357,23 @@ Page `bo`, or CC 119 on the 303's channel (0-63 the 606, 64-127 the 808), choose
 - The 808 here is a small one: kick, snare, closed and open hat, mono. Its hats are 5 to 12 dB softer than the 606's, like those of
   the full 808 in program 2; CC 28 raises them. Its kick is longer than the 606's and has a steady pitch where the full 808's slides.
 - Change it whenever you like, also while the sequencer plays. The drum controls then go back to 64.
-- The choice is kept through program changes and stored in setups. In programs 0, 2 and 4 it changes nothing. Setups saved by earlier builds have the
-  606.
+- It is the same as choosing program 7 or 8 (the 808) in place of 1 or 3 (the 606), without the gap of a program change.
+- The choice is stored in setups. In the other programs it changes nothing. Setups saved by early builds have the 606.
+
+### Two kits: program 6
+
+The 808 kit is on OUT L and the 606 kit on OUT R, each mono. They are the kits of programs 1 and 3, with a MIDI channel each:
+
+| Kit | Output | Channel | Sequencer pattern | New random pattern |
+|---|---|---|---|---|
+| 808 | OUT L | the 303's, `Ch` | `bP`, CC 102 | EFFECT, CC 115 |
+| 606 | OUT R | the drums', `dC` | `dP`, CC 103 | VARIATION, CC 116 |
+
+- Notes 36, 38, 42 and 46 and CC 20-31 mean the same on both channels, each for its own kit. The other control changes of the 303's channel
+  (tempo, start, setups and so on) work as always.
+- Both sides play drum patterns from the same list. With the same number on both, the two kits play together.
+- With one MIDI channel for both, only the 606 can be played; the sequencer still plays both.
+- The LFOs' drum targets move the 606. There are no pans, and page `bo` is not there.
 
 ### Drum controls
 
@@ -359,7 +388,7 @@ Control changes on the drum channel. **64 is the original setting** of every one
 Snare noise, kick pitch drop and drive work like a level. The controls move in steps of two: 64 and 65 are
 the same.
 
-**606 or 808, programs 1 and 3**
+**606 or 808, programs 1, 3 and 6**
 
 | Voice | Level | Tune | Decay | Other |
 |---|---|---|---|---|
@@ -478,7 +507,7 @@ There are two, set by CC on the 303's channel. They have no panel page. Both are
 ## The sequencer
 
 One bar of 16 steps of a 16th each, repeated. It plays the bass pattern and, in programs 1 to 4, the drum pattern. In the
-drum programs 2 and 4 the bass is silent.
+drum programs 2 and 4 the bass is silent. [Program 6](#two-kits-program-6) plays two drum patterns.
 
 | To | On the panel | By MIDI, 303's channel |
 |---|---|---|
@@ -580,6 +609,7 @@ There are eight, 0 to 7, and they stay through power-off. **Slot 0 is the power-
   is the short gap of a program change.
 - Loading a setup with the same program leaves the drum controls and pans as they are. Another program, or the other kit in
   programs 1 and 3, sets them to their defaults.
+- A setup saved in program 9 or 10 brings back program 0 with the live input up, but with the oscillators and without FX mode.
 - A setup may name program 5. It then brings that program back **as it is stored**: the panel's values are kept in the setup and
   shown, but not sent to the program. If no good program is stored any more, program 0 is loaded instead, with the setup's values.
 - Each slot is checked when it is loaded. One that is damaged, or was cut short by a power loss, counts as empty.
@@ -589,7 +619,7 @@ There are eight, 0 to 7, and they stay through power-off. **Slot 0 is the power-
 ## A program of your own
 
 The unit can hold one more DSP program, which a computer sends to it over MIDI. It is then program 5: Program Change 5
-(counted from 0), page `Pr`, and setups can name it. Without one, `Pr` ends at 4 and Program Change 5 is ignored. Tested on
+(counted from 0), page `Pr`, and setups can name it. Without one, `Pr` passes 5 over and Program Change 5 is ignored. Tested on
 a real unit with one program and three sets of values.
 
 - It comes as it was stored: the firmware does not send the panel's values to it. Until you turn a page's wheel or send a CC,
@@ -715,15 +745,14 @@ the page.
 | Part | Page | Range | Receives |
 |---|---|---|---|
 | The 303 | `Ch` | 1-16, 0 = off | notes, control changes, program changes; also the sequencer, setup and LFO controls for every program |
-| The drums | `dC` | 1-16 | notes and control changes, in programs 1-4 |
+| The drums | `dC` | 1-16 | notes and control changes, in programs 1-4 and 6 |
 
 - There is no omni mode.
 - With `Ch` at 0 the drums still play, and clock and SysEx still work.
 - **Use two different channels.** If they are the same, the drums take all notes and control changes in programs 1-4, and
   only program changes still get through to the rest.
-- Two switches stored by the original firmware still count: control change receive (EEPROM 0x3EB, bit 0; it applies to both
-  channels) and program change receive (0x3EA, bit 0). See [INSTALL.md](INSTALL.md#nothing-happens) if control changes or
-  program changes do nothing.
+- Two stored switches have no page: control change receive (EEPROM 0x3EB, bit 0; it applies to both channels) and program change
+  receive (0x3EA, bit 0). The first start turns both on ([what it does](INSTALL.md#what-the-first-start-does)).
 
 ### Not received
 
@@ -765,8 +794,8 @@ Settings are remembered even in programs that do not use them, except CC 87 and 
 | 94 | Second oscillator: detune | 14-114 = -50 to +50 cents, 64 = 0; outside that the end value | 64 | 0 | `Sd` |
 | 95 | Second oscillator: level into the filter | 0 off | 0 | 0 | `SF` |
 | 96-101 | nothing | | | | |
-| 102 | Bass pattern | 0-7; higher values start over at 8 | 0 | 0 1 3 | `bP` |
-| 103 | Drum pattern | 0-7; higher values start over at 8 | 0 | 1 2 3 4 | `dP` |
+| 102 | Bass pattern; in program 6 the 808's drum pattern | 0-7; higher values start over at 8 | 0 | 0 1 3 6 | `bP` |
+| 103 | Drum pattern | 0-7; higher values start over at 8 | 0 | 1 2 3 4 6 | `dP` |
 | 104 | Sequencer start / stop | 64-127 start from step 1, 0-63 stop | stopped | all | IN/OUT |
 | 105 | Tempo | 60 to 240 BPM | 46 (125 BPM) | all | `tE` |
 | 106 | LFO 1 shape | [table](#lfos) | 0 | all | |
@@ -778,8 +807,8 @@ Settings are remembered even in programs that do not use them, except CC 87 and 
 | 112 | LFO 2 depth | 0 off | 0 | all | |
 | 113 | LFO 2 target | as LFO 1 | 0 | all | |
 | 114 | Delay tied to the tempo | [table](#delay) | 0 (free) | 0 | `dS` |
-| 115 | Random bass pattern | 1-127 its number, 0 built-in | 0 | 0 1 3 | EFFECT |
-| 116 | Random drum pattern | 1-127 its number, 0 built-in | 0 | 1 2 3 4 | VARIATION |
+| 115 | Random bass pattern; in program 6 a drum pattern for the 808 | 1-127 its number, 0 built-in | 0 | 0 1 3 6 | EFFECT |
+| 116 | Random drum pattern | 1-127 its number, 0 built-in | 0 | 1 2 3 4 6 | VARIATION |
 | 117 | Save a setup | slot 0-7; higher values start over at 8. **Overwrites the slot** | | all | `rc` |
 | 118 | Load a setup | slot 0-7; higher values start over at 8 | | all | `rc` |
 | 119 | Kit of programs 1 and 3 | 0-63 606, 64-127 808 | 606 | 1 3 | `bo` |
@@ -791,10 +820,10 @@ Keep controllers sent by other gear in mind: a stray CC 117 overwrites a setup.
 
 ## CC list: the drum channel
 
-In programs 0 and 5 the drum channel does nothing. Every default below comes back at each program change, and in programs 1 and 3 at
+In programs 0 and 5 the drum channel does nothing. In program 6 the 303's channel takes CC 20-31 too, for the 808. Every default below comes back at each program change, and in programs 1 and 3 at
 each change of kit.
 
-| CC | 606 or 808 (programs 1, 3) | 808 (program 2) | Max 606 (program 4) | Default |
+| CC | 606 or 808 (programs 1, 3, 6) | 808 (program 2) | Max 606 (program 4) | Default |
 |---|---|---|---|---|
 | 0-19 | nothing | nothing | nothing | |
 | 20 | kick level | kick level | kick level | 64 |
@@ -870,7 +899,7 @@ Reply (`op+40` is the op plus 40 hex):
 
 | Op | Request arguments | Reply | Does |
 |---|---|---|---|
-| 00 ping | | `40 03 03 03 07` | version 3.03, build 3, [what this build has](#which-build-is-it) |
+| 00 ping | | `40 03 03 04 0F` | version 3.03, build 4, [what this build has](#which-build-is-it) |
 | 01 peek | `sp a0 a1 a2 n` | `41 sp a0 a1 a2 n`, then 2n nibbles, high one first | reads n bytes, up to 40 hex (64) |
 | 02 poke | `sp a0 a1 a2 hi d0..d3` | `42 sp a0 a1 a2 sum` | writes 1-4 bytes. `sum` = sum of the bytes read back, low 7 bits |
 | 03 call | `a0 a1 a2 hi A B` | `43 hi A B` | calls the 8051 code at the address with registers A and B, and returns them |
@@ -896,21 +925,22 @@ Examples:
 
 | Message | Does |
 |---|---|
-| `F0 00 20 32 7F 07 48 00 F7` | ping. The reply on channel 1: `F0 00 20 32 00 07 08 40 03 03 03 07 F7` |
+| `F0 00 20 32 7F 07 48 00 F7` | ping. The reply on channel 1: `F0 00 20 32 00 07 08 40 03 03 04 0F F7` |
 | `F0 00 20 32 7F 07 48 01 02 68 07 00 04 F7` | reads the four settings bytes at EEPROM 0x3E8 |
 | `F0 00 20 32 7F 07 48 02 02 68 07 00 00 01 F7` | sets the 303's MIDI channel to 1 |
 
 ### Which build is it
 
-Earlier builds were also named b3. The last byte of the ping's answer, 0 in those, tells them apart:
+The third byte of the ping's answer is the build, the last one says what it has. (Some early builds were also named b3; they answer 0 there.)
 
 | Bit | Value | Means |
 |---|---|---|
 | 0 | 1 | [program 5](#a-program-of-your-own) and [the upload](#loading-a-dsp-program-by-sysex) exist, and only coefficients that such a program reads are written |
 | 1 | 2 | the max 606 has a clap, on note 39, CC 57, 59 and 77 |
 | 2 | 4 | the kit of programs 1 and 3 can be chosen: page `bo`, CC 119, setups |
+| 3 | 8 | program 6, Program Changes 7 to 10, and the check of the stored settings |
 
-This build answers 7. With a 0 there, some earlier builds had program 5 and the upload, but could spoil coefficients in them.
+Build 4 answers 15, the released build 3 answered 7. With a 0 there, some earlier builds had program 5 and the upload, but could spoil coefficients in them.
 
 What is in the EEPROM:
 
@@ -923,6 +953,7 @@ What is in the EEPROM:
 | 0x3EB | bit 0: receive control changes |
 | 0x3F8 | a developer's start-up switch: 0xA3 loads a DSP program from EEPROM address 0 (where the setups and program 5 are, so they cannot be used together), with the start values of program 0 in the coefficients; 0x00 loads no sound program, anything else is the normal start |
 | 0x3F9 | the drum channel, 1-16; anything else means 10 |
+| 0x3FA, 0x3FB | `33 CC`: the settings above are this firmware's. Without it the next start [sets them right](INSTALL.md#what-the-first-start-does) |
 
 ### Loading a DSP program by SysEx
 
@@ -969,10 +1000,6 @@ Waiting for each answer, this takes about 1.3 s.
   and about 6 % at 100 %. With only those notes that have a drum in program 2 it was 0.5 %, 5 % and 11 %. With running status
   more hits fit on the line, and losses start at about 60 %. Hits are then missing, as above. The other programs, and drum CCs in all of
   them, lost nothing with three bytes a message; with running status a few bytes, from about 90 % of a full line.
-- **Note 0**: while the sequencer is stopped, the 303 ignores the note-off of MIDI note 0. The note sounds on until the next note
-  or CC 123. All other notes are right.
-- **FX mode and accents**: if you switch FX mode off (program 0) while an accented note is held, the note ends but its accent stays on
-  until the next note. CC 123 does not clear it.
 - **MIDI clock always wins** over `tE` and CC 105 while it runs.
 - **Slow clocks**: below 60 BPM the sequencer follows the clock, but the tied delay and the internal tempo do not take its
   tempo over.
@@ -984,7 +1011,7 @@ Waiting for each answer, this takes about 1.3 s.
 
 ## MIDI implementation chart
 
-Behringer DSP1000P with firmware 3.03, build 3. o = yes, x = no.
+Behringer DSP1000P with firmware 3.03, build 4. o = yes, x = no.
 
 | Function | Detail | Transmitted | Recognised | Remarks |
 |---|---|---|---|---|
@@ -1003,8 +1030,8 @@ Behringer DSP1000P with firmware 3.03, build 3. o = yes, x = no.
 | Control change | 70-90, 92, 94, 95, 102-119 | x | o | 303's channel: [list](#cc-list-the-303s-channel) |
 | | 20-31, 46-59, 70-80 | x | o | drum channel: [list](#cc-list-the-drum-channel) |
 | | RPN, NRPN | x | x | |
-| Program change | Range | x | 0-5 | 303's channel; 5 only when a program is stored; 6-127 ignored |
-| | True number | x | 0-5 | |
+| Program change | Range | x | 0-10 | 303's channel; 5 only when a program is stored; 11-127 ignored |
+| | True number | x | 0-10 | |
 | System exclusive | | o | o | [monitor](#sysex-monitor); sent only as an answer |
 | System common | Song position | x | x | |
 | | Song select | x | x | |

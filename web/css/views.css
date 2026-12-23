@@ -25,7 +25,7 @@ main { padding: 16px var(--edge) 28px; }
 /* ---- play ---- */
 
 .programs > h3 { display: flex; align-items: baseline; gap: 8px; margin-bottom: 9px; font: 600 14px/1.3 var(--label); }
-.program-row { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; }
+.program-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
 .program:disabled { opacity: 0.6; cursor: default; }
 .program {
   display: grid;
@@ -107,8 +107,8 @@ main { padding: 16px var(--edge) 28px; }
 .pad.hit { animation: hit 0.28s ease-out; }
 @keyframes hit { from { background: var(--drum); color: #0b1a17; } }
 
-.lane-scale { display: flex; justify-content: space-between; margin: -4px 62px 2px 92px; font: 500 12px/1 var(--label); color: var(--text-3); }
-.lane { display: grid; grid-template-columns: 80px 1fr 50px; gap: 12px; align-items: center; height: 23px; }
+.lane-scale { display: flex; justify-content: space-between; margin: -4px 62px 2px 134px; font: 500 12px/1 var(--label); color: var(--text-3); }
+.lane { display: grid; grid-template-columns: 122px 1fr 50px; gap: 12px; align-items: center; height: 23px; }
 .lane-name { font: 500 13px/1 var(--label); color: var(--text-2); }
 .lane-value { font-size: 13px; font-variant-numeric: tabular-nums; }
 .lane-track { position: relative; height: 100%; cursor: ew-resize; touch-action: none;
@@ -176,6 +176,10 @@ main { padding: 16px var(--edge) 28px; }
 .thumbs { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; }
 .thumb { display: grid; gap: 3px; height: 58px; grid-template-rows: auto 1fr; padding: 3px 6px 6px; border: 1px solid var(--line); border-radius: 4px; background: var(--face); color: var(--text-2); cursor: pointer; }
 .thumb b { font: 500 12.5px/1.25 var(--label); text-align: left; }
+/* two pictures of one number: bass notes, or program 6's drums */
+.thumb-two { display: grid; min-height: 0; }
+.thumb-two > * { width: 100%; height: 100%; min-height: 0; }
+.pattern:not(.duo) .thumb-two > :last-child, .duo .thumb-two > :first-child { display: none; }
 .thumb:disabled { opacity: 0.5; cursor: default; }
 .thumb:hover:not(:disabled) { background: var(--face-high); }
 .thumb[aria-checked="true"] { border-color: var(--part); box-shadow: inset 0 0 0 1px var(--part); color: var(--text); }
@@ -252,6 +256,21 @@ span.slot-name { color: var(--text-3); }
 .lab-running .piano-side { grid-auto-flow: column; justify-content: start; gap: 18px; align-items: center; }
 .lab-running .piano-keys { height: 96px; }
 
+/* ---- MIDI log ---- */
+.midi-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 12px; }
+.midi-reads { display: flex; align-items: center; gap: 7px; color: var(--text-2); }
+.midi-box { height: max(300px, calc(100vh - 430px)); overflow: auto; border: 1px solid var(--line); border-radius: 4px; background: var(--well); }
+.midi-box > .hint { padding: 12px; }
+.midi-log { width: 100%; border-collapse: collapse; font-size: 13px; }
+.midi-log th { position: sticky; top: 0; padding: 7px 12px; background: var(--face-high); color: var(--text-2); font: 500 13px/1.3 var(--label); text-align: left; }
+.midi-log td { padding: 3px 12px; border-top: 1px solid var(--line-soft); vertical-align: top; }
+.midi-log td:nth-child(1), .midi-log td:nth-child(3) { font-family: var(--mono); font-size: 12.5px; }
+.midi-log td:nth-child(1) { color: var(--text-3); white-space: nowrap; }
+.midi-log td:nth-child(2) { font-family: var(--label); white-space: nowrap; }
+.midi-log td:nth-child(3) { max-width: 360px; overflow-wrap: anywhere; }
+.midi-log .out td:nth-child(2) { color: var(--bass); }
+.midi-log .in td:nth-child(2) { color: var(--drum); }
+
 /* ---- help ---- */
 
 .help-cols { columns: 2; column-gap: clamp(24px, 3vw, 52px); max-width: 1240px; }
@@ -269,7 +288,6 @@ span.slot-name { color: var(--text-3); }
   .slot { min-height: 0; }
 }
 @media (max-width: 960px) {
-  .program-row { grid-auto-flow: row; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
   .kit-top, .pattern-pair, .lfos, .lab-cols, .ways { grid-template-columns: minmax(0, 1fr); }
   .desk { overflow-x: auto; }
   .help-cols { columns: 1; }

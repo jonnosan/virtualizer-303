@@ -39,8 +39,8 @@ def test_program_change_1_and_back(image):
     assert send(b, [0xC0, 1]) == [] and len(b.dsp.loads) == n + 1     # already loaded
     send(b, [0xC0, 0], 1500)
     assert len(b.dsp.loads) == n + 2
-    for bad in (5, 6, 127):
-        assert send(b, [0xC0, bad]) == [] and len(b.dsp.loads) == n + 2, bad     # there are five programs
+    for bad in (5, 11, 127):
+        assert send(b, [0xC0, bad]) == [] and len(b.dsp.loads) == n + 2, bad     # 5: none stored
 
 
 def test_in_program_1_panel_and_cc_writes_stay_in_what_it_reads(image):
@@ -167,7 +167,7 @@ def test_808_kick_sounds(image):
     assert abs(y[:, 0]).max() == pytest.approx(tb808.KICK_PEAK, rel=0.25) and np.array_equal(y[:, 0], y[:, 1])
 
 
-@pytest.mark.parametrize('program', range(5))
+@pytest.mark.parametrize('program', [0, 1, 2, 3, 4, 6])
 def test_reads_is_what_the_program_really_reads(program):
     """build_fw303.reads drives what the 8051 may write; it is checked against the simulator, indirect reads included."""
     src = build_fw303.source(program)
@@ -185,7 +185,7 @@ def test_reads_is_what_the_program_really_reads(program):
     assert build_fw303.reads(src) <= seen | {0xFF}                    # and nothing is listed that is never read
 
 
-@pytest.mark.parametrize('program', range(5))
+@pytest.mark.parametrize('program', [0, 1, 2, 3, 4, 6])
 def test_every_cc_and_note_stays_in_what_the_program_reads(image, program):
     b = boot(image, ms=2500)
     send(b, [0xC0, program], 1500)

@@ -46,7 +46,7 @@ def b(image):
     return boot(image, eeprom(marker=0xFF), ms=1000)
 
 
-@pytest.mark.parametrize('program', range(5))
+@pytest.mark.parametrize('program', [0, 1, 2, 3, 4, 6])
 def test_a_load_while_everything_else_goes_on(b, program):
     """Notes, CCs, drum hits, the sequencer, both LFOs, the wheel: the DSP gets the load and nothing in between."""
     b.midi_in(bytes([0xC0, program]))

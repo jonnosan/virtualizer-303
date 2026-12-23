@@ -82,7 +82,7 @@ def in_program(n: int) -> Board:
     b = board(stored=reads_all() if n == B.USER_PROGRAM else b'')
     if n:
         b.midi_in(bytes([0xC0 | CH303, n]))
-        b.run_ms(60 if n < B.USER_PROGRAM else 300)
+        b.run_ms(60 if n != B.USER_PROGRAM else 300)
     assert b.iram[0x79] == n
     return b
 
@@ -257,7 +257,7 @@ def responds() -> list[dict]:
     """Per program and channel: the CCs that change a kept RAM byte or write a DSP coefficient (the raw copies of the panel's
     values, slots 20-2F, count only for 2B and 2C: the drive and the output level, which have no other slot)."""
     out = []
-    for prog in [*range(B.NPROG), B.USER_PROGRAM]:
+    for prog in [*range(B.NPROG), B.USER_PROGRAM, B.DUO_PROGRAM]:
         base = in_program(prog)
         base.dsp.writes.clear()
         for ch in (CH303, CHDRUM):
@@ -317,7 +317,7 @@ def setups() -> dict:
         if n:
             cc(b, CH303, 115, r.randrange(1, 128), 5)
         cc(b, CH303, 119, 127 if n == 3 else 0, 30)
-        b.midi_in(bytes([0xC0 | CH303, (0, 2, 4, 1, 5)[n]]))
+        b.midi_in(bytes([0xC0 | CH303, (0, 2, 4, 7, 5)[n]]))
         b.run_ms(300)
         cc(b, CH303, 117, n, 1000)
         slots.append({'slot': n, 'bytes': b.ee.mem[48 * n:48 * n + len(B.SOUND) + 2].hex(),
@@ -396,7 +396,7 @@ def main() -> None:
         'image': hashlib.sha256(IMAGE).hexdigest(), 'id': IMAGE[0x30:IMAGE.index(b' ', 0x30 + len(ID))].decode(),
         'frames': frames(), 'replies': replies(), 'curves': curves(), 'drums': drums(), 'patterns': patterns(),
         'pages': [dict(label=p.label, slot=p.slot, max=p.max, eeprom=p.eeprom, virtual=p.virtual, signed=p.signed,
-                       programs=[n for n in range(B.NPROG + 1) if B.page_programs(p) >> n & 1]) for p in B.PAGES],
+                       programs=[n for n in range(B.NPROG + 2) if B.page_programs(p) >> n & 1]) for p in B.PAGES],
         'keycodes': B.KEYCODES, 'ledBits': B.LED_BITS, 'ladder': [B.ladder_led(s) for s in range(16)],
         'ladderEnds': B.LADDER_ENDS, 'font': {c: B.char_seg(c) for c in map(chr, range(0x20, 0x80))}, 'half': list(B.HALF),
         'defaults': {'ram': bytes(boot.iram).hex(), 'ui': B.UI_DEFAULTS[:17], 'osc2': B.O2_DEFAULTS},

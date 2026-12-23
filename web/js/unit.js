@@ -14,7 +14,7 @@
  * @module unit
  */
 import * as wire from './wire.js';
-import { LFO_TARGETS, NO_FEATURES, PARAMS, PROGRAMS, TUNED_PANS, USER_PROGRAM, defaultOf, featuresOf, kitOf, paramByCC, paramById, valuesFromRam } from './params.js';
+import { DUO_PROGRAM, LFO_TARGETS, NO_FEATURES, PARAMS, PROGRAMS, TUNED_PANS, USER_PROGRAM, defaultOf, PICKS, featuresOf, kitOf, kitPlays, paramByCC, paramById, valuesFromRam } from './params.js';
 import { SETUP_LENGTH, SLOTS, SLOT_SIZE, parseSetup, tooNew } from './setup.js';
 import * as stored from './stored.js';
 
@@ -42,7 +42,7 @@ const LADDER_LEFT = 7;
 const R = Object.freeze({
   SEQSP: 0x0A, SEQF: 0x0B, CLKAGE: 0x0D, UPTIME: 0x18, ACCT: 0x1E, FLAGS: 0x20, KEYNEW: 0x22, UFLAGS: 0x23, RXOVF: 0x35, CHAN: 0x39, DCH: 0x3A, PCMODE: 0x3B, CCMODE: 0x3C,
   CURNOTE: 0x3D, UIMODE: 0x3F, DISP: 0x44, PAGE: 0x4C, JOB: 0x4D, JREQ: 0x4E, BEATT: 0x51, STEPL: 0x52, LDIX: 0x53, WHEEL: 0x54, EEVAL: 0x56, PROG: 0x79,
-  TRANS: 0xC7, LFO1: 0xD1, LFO2: 0xD8,
+  TRANS: 0xC7, GATED: 0xCA, LFO1: 0xD1, LFO2: 0xD8,
 });
 /** SEQF: the 808 is chosen for programs 1 and 3. UFLAGS: the EEPROM holds a good program 5. (Only in builds with these features.) */
 const SF_BOX = 0x80;
@@ -206,6 +206,7 @@ export function decodeDisplay(ram, mode, pages = PAGES) {
  * @property {boolean} running the sequencer runs
  * @property {'midi' | 'internal'} clock what gives the tempo now
  * @property {number | null} note the note that sounds, else null
+ * @property {boolean} gated program 0 with the live input in place of its oscillators (Program Change 10)
  * @property {number} transpose the key that transposes the sequencer, 0: none
  * @property {{ch303: number, drum: number, programChange: boolean, controlChange: boolean}} settings the MIDI channels (ch303 0:
  *   off) and what is received
@@ -270,9 +271,13 @@ export class Unit extends EventTarget {
     this.settings = { ch303: 1, drum: 10, programChange: true, controlChange: true };
     /** The drum controls sent since the program was loaded: CC -> value. @type {Map<number, number>} */
     this.drumSent = new Map();
+    /** The same for program 6's 808, whose controls come on the 303's channel. @type {Map<number, number>} */
+    this.leftSent = new Map();
     /** The unit's setups. */
     this.setups = new Setups(this);
 
+    /** Called with every message: out, bytes, what the unit is set to (midilog.js). @type {((out: boolean, bytes: ArrayLike<number>, context: import('./midilog.js').Context) => void) | null} */
+    this.tap = null;
     this._high = [];
     this._low = [];
     this._job = null;
@@ -310,10 +315,16 @@ export class Unit extends EventTarget {
   /** Everything goes out here. @param {ArrayLike<number>} bytes */
   _write(bytes) {
     this.port.send(bytes);
+    this._tap(true, bytes);
     this._keepNote(bytes);
     const drum = bytes[0] < 0xC0 && (bytes[0] & 15) === this.settings.drum - 1;
     this._wireFree = Math.max(this._wireFree, now()) + (drum ? DRUM_MS : bytes.length * BYTE_MS);
     if (this._job) this._behind += bytes.length;
+  }
+
+  /** Show a message to whoever listens in (`tap`). @param {boolean} out @param {ArrayLike<number>} bytes */
+  _tap(out, bytes) {
+    this.tap?.(out, bytes, { ch303: this.settings.ch303, drum: this.settings.drum, program: this.program, kit: this.kit });
   }
 
   /** Remember which notes are on, to end them when the page lets go. @param {ArrayLike<number>} bytes */
@@ -340,6 +351,7 @@ export class Unit extends EventTarget {
     if (this.closed || !this.identified || this._lost) return;
     try {
       this.port.send(bytes);
+      this._tap(true, bytes);
     } catch { /* the port is gone, and the page with it */ }
   }
 
@@ -442,6 +454,7 @@ export class Unit extends EventTarget {
   /** @param {Uint8Array} m */
   _receive(m) {
     if (this.closed) return;
+    this._tap(false, m);
     const reply = wire.parse(m);
     if (!reply) return void this._emit('message', { bytes: m });
     const job = this._job;
@@ -564,6 +577,7 @@ export class Unit extends EventTarget {
     this._uptime = null;
     this._wasLost = false;
     this.drumSent.clear();
+    this.leftSent.clear();
     this._sounding.clear();
     this._emit('restarted');
   }
@@ -589,6 +603,7 @@ export class Unit extends EventTarget {
     this._changes++;
     this._setBox(false);
     this.drumSent.clear();
+    this.leftSent.clear();
   }
 
   /**
@@ -675,10 +690,12 @@ export class Unit extends EventTarget {
   cc(number, value, part = '303') {
     if (this.blocked(part, 'cc')) return false;
     const v = Math.max(0, Math.min(127, Math.round(value)));
-    const p = paramByCC(part, number, this.kit);
+    const left = part === '303' && this.program === DUO_PROGRAM && number >= 20 && number < 60;    // its other kit
+    const p = paramByCC(part, number, left ? '808l' : this.kit);
     const messages = [Uint8Array.of(this._status(0xB0, part), number & 0x7F, v)];
     if (this._spoils && part === 'drum' && this.program === 4 && (number === 24 || number === 71)) messages.unshift(this._drumLevel());
     if (part === 'drum') this.drumSent.set(number, v);
+    else if (left) this.leftSent.set(number, v);
     else if (p?.id === 'drumBox') this._setBox(v >= 64);
     const once = !p || p.kind === 'action' || p.id === 'run';
     this._send(messages, once ? undefined : `${part} ${number}`);
@@ -687,18 +704,22 @@ export class Unit extends EventTarget {
   }
 
   /**
-   * Run another program, 0-5. The drum controls go back to their defaults, the live input and FX mode off.
+   * Run another program, 0-6, or one of PICKS, 7-10. The drum controls go back to their defaults, the live input and FX mode off.
    * @param {number} program @returns {Promise<boolean>} once the unit listens again; false: not sent, see blocked(), or there is no
    *   program 5 in the unit
    */
   async programChange(program) {
-    if (!PROGRAMS[program]) throw new RangeError(`program ${program}: 0-5`);
-    if (this.blocked('303', 'program') || (program === USER_PROGRAM && !this.stored)) return false;
+    const pick = PICKS.find((x) => x.number === program);
+    const base = pick?.program ?? program;
+    if (!PROGRAMS[base]) throw new RangeError(`program ${program}: 0-10`);
+    if (pick && !this.features.duo) return false;
+    if (this.blocked('303', 'program') || (program === USER_PROGRAM && !this.stored) || (program === DUO_PROGRAM && !this.features.duo)) return false;
     await new Promise((resolve, reject) => {
       this._send([[this._status(0xC0, '303'), program]], undefined, () => {
-        if (program !== this.program) this._deafUntil = this._wireFree + (program === USER_PROGRAM ? USER_MS : PROGRAM_MS);
+        if (pick || base !== this.program) this._deafUntil = this._wireFree + (program === USER_PROGRAM ? USER_MS : PROGRAM_MS);
         this._changes++;
-        this._setProgram(program);
+        this._setProgram(base);
+        if (this.features.duo && (base === 1 || base === 3)) this._setBox(!!pick);          // 1 and 3 mean the 606
         resolve(undefined);
       }, reject);
     });
@@ -711,6 +732,7 @@ export class Unit extends EventTarget {
     if (program === this.program || !PROGRAMS[program]) return;
     this.program = program;
     this.drumSent.clear();
+    this.leftSent.clear();
     this._emit('program', { program });
   }
 
@@ -722,6 +744,7 @@ export class Unit extends EventTarget {
     this._changes++;
     if (this.kit === before) return;
     this.drumSent.clear();
+    this.leftSent.clear();
     this._emit('kit', { kit: this.kit });
   }
 
@@ -753,7 +776,7 @@ export class Unit extends EventTarget {
     const p = paramById(id);
     if (p.kind === 'program') return this.programChange(value);
     if (p.kind === 'setting') return this.setChannel(p.channel, value).then(() => true);
-    if ((p.kit && p.kit !== this.kit) || (p.needs && !this.features[p.needs])) return false;
+    if ((p.kit && !kitPlays(p.kit, this.kit, this.program)) || (p.needs && !this.features[p.needs])) return false;
     return this.cc(/** @type {number} */ (p.cc), value, p.channel);
   }
 
@@ -845,7 +868,7 @@ export class Unit extends EventTarget {
     this._foundProgram(at(R.PROG));
     this._setBox(!!(at(R.SEQF) & SF_BOX));
     const { kit } = this;
-    const values = valuesFromRam(at, kit);
+    const values = valuesFromRam(at, kit, this.program);
     if (!this.features.box) delete values.drumBox;
     // An LFO leaves a decay at its base when it stops: remember it for then.
     for (const [id, base] of this._lfoBases(at)) {
@@ -853,12 +876,15 @@ export class Unit extends EventTarget {
       values[id] = base;
     }
     for (const p of PARAMS) {
-      if (p.kit && p.kit === kit && !(p.id in values)) values[p.id] = this._drumValue(/** @type {number} */ (p.cc));
+      if (!p.kit || p.id in values || !kitPlays(p.kit, kit, this.program)) continue;
+      const number = /** @type {number} */ (p.cc);
+      values[p.id] = p.kit === '808l' ? this.leftSent.get(number) ?? 64 : this._drumValue(number);
     }
     /** @type {Sound} */
     const sound = {
       program: this.program, kit, stored: this.stored, values, running: !!(at(R.SEQF) & 1), clock: at(R.CLKAGE) < CLOCK_MS ? 'midi' : 'internal',
       note: at(R.FLAGS) & 2 ? at(R.CURNOTE) : null,
+      gated: this.features.duo && this.program === 0 && at(R.GATED) === 0,
       transpose: at(R.TRANS), settings: this.settings, overflow: at(R.RXOVF),
     };
     this._changed('sound', sound);

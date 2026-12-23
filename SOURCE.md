@@ -70,6 +70,8 @@ they take well over an hour: install `pytest-xdist` and add `-n auto` to spread 
 | `test_display.py` | What the digits show when the panel is left alone: the value, the steps; the divisions that replaced tables |
 | `test_safe_writes.py` | No coefficient write gets stuck, in programs from outside: the map of what they read, every path that writes, dense MIDI, programs without the usual ending |
 | `test_kit.py`, `test_small808_sim.py` | The kit choice of programs 1 and 3; `kit808small.py` is the reference for its values |
+| `test_duo.py`, `test_picks.py` | Program 6 and its two kits, the depth of the stack; Program Changes 7-10 |
+| `test_settings_signature.py` | What the first start does to the settings of another firmware, also cut short or with a bad read |
 | `test_user_program.py` | Program 5: its stored form, the switch and its time, damage, setups, power-on. `user_program.py` makes the bytes; `mono101.json` is a real program |
 | `test_seq.py`, `test_seq2.py`, `test_lfo.py`, `test_mode.py`, `test_pan.py`, `test_sub.py`, `test_stress.py` | Sequencer, clock, LFOs, the five programs, pans, second oscillator, random traffic |
 | `test_voice_e2e.py` | Both chips: the firmware's own coefficient writes fed to the DSP simulator |
@@ -151,6 +153,7 @@ they take well over an hour: install `pytest-xdist` and add `-n auto` to spread 
 | 0x3E8, 0x3EA, 0x3EB | MIDI channel, program change on / off, CC on / off (as in the original firmware) |
 | 0x3F8 | Power-on load: 0xA3 a DSP program at EEPROM 0 (for developers), 0x00 nothing, anything else normal |
 | 0x3F9 | Drum channel |
+| 0x3FA, 0x3FB | The signature of these settings, `SIG1` `SIG2`: `ee_init` sets them right at a start without it, and writes it last |
 
 The CPU's 256 bytes of RAM are mapped byte by byte in `fw303.asm`'s header. The stack has 33 bytes.
 
@@ -163,10 +166,19 @@ The CPU's 256 bytes of RAM are mapped byte by byte in `fw303.asm`'s header. The 
 | 2 | `tb808.asm` | `gen_808.py` | 242 |
 | 3 | `tbsq606.asm` | `gen_sq606.py` from the same two | 255 |
 | 4 | `tbmax606.asm` | `gen_max606.py` | 256 |
+| 6 | made when it is loaded: `gen_duo606.py` | from program 1's kit, twice | 256 |
 | (power-on) | `boot57.asm` | by hand | 28 |
 | (not in the image) | `tb606.asm` | by hand; the source of the 606 kit in programs 1 and 3 | 122 |
 
 Program 5 is not in the image: it is what the user has stored in the EEPROM.
+
+**Program 6** takes no room for words. Its two kits are program 1's, so `duo_load` sends those words twice, the first time with every slot
+of the kit 0x40 higher and OUT L at the end; no-operations before them put the `idle` where program 1 has it, so that the ending is
+program 1's too. The build makes the same program from `gen_duo606.py` and compares. The left kit gets the 808's settings by the code
+that programs 1 and 3 have for it. `SF_KITD` says which kit is in hand while a hit or a control is written, and `kit_wr` adds the 0x40.
+
+**Program Changes 7 to 10** are programs 1, 3 and (9 and 10) 0 with a setting (`prog_pick`, and `virt_get` for the display). `PROG` and the setups know
+only 0 to 6.
 
 The limit is 256 instructions. The build calls the generators itself; the generated `.asm` files are there to be read. After
 a change run the generator (`python src/dsp/gen_808.py`), or a test will say that the file is out of date.
@@ -282,8 +294,8 @@ setting needs a value in the settings file.
 
 1. Write `src/dsp/NAME.asm`. Keep to 256 instructions, start with the two setup words, end with the ending above.
 2. In `build_fw303.py` add it to `PROGRAMS`, `KIT_OF` and `source()`, give its start values in `vinit()`, and raise the largest
-   value of the `Pr` page and of `PROG` in `SOUND`. (Number 5 is the stored program: move it up, `P_USER` and `USER_PROGRAM`.)
-3. In `fw303.asm` raise `P_USER`. If it has no 303 voice, add it to the check at the top of `put_note`. If it has drums, look at
+   value of the `Pr` page and of `PROG` in `SOUND`. (Numbers 5 to 10 are taken: `prog_pick` decides what a number means.)
+3. In `fw303.asm` let `prog_pick` choose it. If it has no 303 voice, add it to the check at the top of `put_note`. If it has drums, look at
    `get_kit`, `DRUMMAP` and `STEPVOICES`.
 4. Free some room: a full program takes 774 bytes and its start values 5 bytes each, and 520 bytes are free. The largest
    tables are the drum curves (`DRUMTAB`) and the voice curves (`VTAB`).

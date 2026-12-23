@@ -19,7 +19,7 @@ from playwright.sync_api import sync_playwright
 
 from app_page import NO_REAL_MIDI, ROOT, open_app, serve, start_demo, tab, until
 
-VIEWS = ['play', 'drums', 'sequencer', 'modulation', 'setups', 'lab', 'help']
+VIEWS = ['play', 'drums', 'sequencer', 'modulation', 'setups', 'lab', 'midi', 'help']
 
 # A Web MIDI with two interfaces: one leads nowhere, one to what MODE says: the demo unit, another firmware, or silence.
 FAKE_MIDI = '''

@@ -94,7 +94,7 @@ def random_values(r, program=None):
         if a in (SEQSP, SEQF):
             v[i] &= 0x70
         if a == PROG:
-            v[i] = min(v[i], 4) if program is None else program      # (5: test_user_program.py)
+            v[i] = (6 if v[i] > 4 else v[i]) if program is None else program      # (5: test_user_program.py)
     return v
 
 
@@ -203,7 +203,7 @@ def test_accent_page(image, n):
     assert dict(writes(b.port))[0x33] == B.voice_curves()[2][42]
 
 
-@pytest.mark.parametrize('n', range(5))
+@pytest.mark.parametrize('n', [0, 1, 2, 3, 4, 6])
 def test_edit_keys_go_round_the_programs_own_pages(image, n):
     b = rom(image)
     send(b, 0xC0, n, ms=300)
@@ -501,7 +501,7 @@ def scramble(b, r):
     b.run_ms(150)
 
 
-@pytest.mark.parametrize('n', range(5))
+@pytest.mark.parametrize('n', [0, 1, 2, 3, 4, 6])
 def test_round_trip_through_a_slot(image, n):
     r = random.Random(n)
     b = rom(image)
@@ -591,16 +591,18 @@ def test_power_on_with_an_eeprom_this_firmware_never_wrote(image):
         before = values(b)
         send(b, 0xB0, 118, n, ms=100)
         assert values(b) == before and len(b.dsp.loads) == 2
-    assert bytes(b.ee.mem) == ee                             # nothing written by itself
+    want = bytearray(ee)                                     # nothing written by itself but the settings, once (test_settings_signature.py)
+    want[0x3EA:0x3EC], want[0x3F8:0x3FC] = b'\x01\x01', b'\xFF\x0A\x33\xCC'
+    assert bytes(b.ee.mem) == want
     send(b, 0xC0, 2, ms=300)
     assert send(b, 0x99, 36, 100) and not send(b, 0x91, 45, 100)
     key(b, 'STORE', 900)
     key(b, 'STORE', 450)                                     # and it can be saved, with the settings untouched
     b2 = rom(image, bytes(b.ee.mem), ms=1000)
-    assert b2.iram[PROG] == 2 and b2.iram[0x39] == 1 and b2.iram[0x3A] == 10 and bytes(b2.ee.mem[0x180:]) == ee[0x180:]
+    assert b2.iram[PROG] == 2 and b2.iram[0x39] == 1 and b2.iram[0x3A] == 10 and bytes(b2.ee.mem[0x180:]) == want[0x180:]
 
 
-@pytest.mark.parametrize('n', range(5))
+@pytest.mark.parametrize('n', [0, 1, 2, 3, 4, 6])
 def test_power_on_with_slot_0(image, n):
     v = random_values(random.Random(50 + n), n)
     v[index(0xD3)] = v[index(0xDA)] = 0                      # the LFOs' depths: still coefficients to compare
@@ -822,7 +824,7 @@ def test_fuzz(image, seed):
                 b.midi_in(bytes(r.choice([
                     [0x90, r.randrange(128), r.choice([0, 90, 127])], [0x99, r.choice([36, 38, 42, 46, 49]), 120],
                     [0xB0, r.randrange(70, 117), r.randrange(128)], [0xB9, r.randrange(20, 81), r.randrange(128)],
-                    [0xF8], [0xF8, 0xF8], [0xFA], [0xFB], [0xFC], [0xC0, r.randrange(6)],
+                    [0xF8], [0xF8, 0xF8], [0xFA], [0xFB], [0xFC], [0xC0, r.randrange(12)],
                     [0xB0, 104, r.choice([0, 127])], [0xF0, 0, 0x20, 0x32, 0x20, 7, 0x48, 0, 0xF7]])))
             b.run_ms(r.choice([2, 20, 90]))
         if len(b.dsp.loads) == loads:
@@ -1036,7 +1038,7 @@ def test_a_key_held_at_power_on_gives_the_defaults_and_nothing_else(image, name,
     assert b.iram[SEQF] & 1
 
 
-@pytest.mark.parametrize('n', range(5))
+@pytest.mark.parametrize('n', [0, 1, 2, 3, 4, 6])
 @pytest.mark.parametrize('t1,t2', [(75, 37), (75, 100), (100, 75), (0, 75)])
 def test_no_midi_byte_is_lost_in_a_load_with_both_lfos_on(image, n, t1, t2):
     b = rom(image)
@@ -1098,7 +1100,7 @@ def test_every_tempo_step_goes_its_way(image, built):
                 assert abs(got - 15000 / new) <= 1.5, (m, n, got)
 
 
-@pytest.mark.parametrize('n', range(5))
+@pytest.mark.parametrize('n', [0, 1, 2, 3, 4, 6])
 def test_op_08_gives_the_whole_default_sound(image, n):
     """All a setup holds but the program, which stays; the sequencer runs on, nothing hangs."""
     b = rom(image, with_slots({2: random_values(random.Random(70 + n), n)}))
@@ -1118,14 +1120,14 @@ def test_op_08_gives_the_whole_default_sound(image, n):
     assert send(b, 0x90, 45, 100, 0x99, 38, 100) == send(ref, 0x90, 45, 100, 0x99, 38, 100)
 
 
-@pytest.mark.parametrize('n', range(5))
+@pytest.mark.parametrize('n', [0, 1, 2, 3, 4, 6])
 def test_op_06_is_refused_without_a_303_voice(image, n):
     b = rom(image)
     send(b, 0xC0, n, ms=100)
     b.take_tx()
     ws = send(b, 0xF0, 0, 0x20, 0x32, 0, 7, 0x48, 6, 0x10, 60, 1, 0xF7)
     reply = b.take_tx()
-    if n in (2, 4):
+    if n in (2, 4, 6):
         assert ws == [] and reply[7:] == bytes([0x7F, 6, 0xF7])
     else:
         assert {s for s, _ in ws} == {0x10, 0x11} and reply[7:] == bytes([0x46, 0x10, 60, 1, 0xF7])

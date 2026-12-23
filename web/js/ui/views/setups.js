@@ -1,5 +1,5 @@
 /** Setups: the unit's eight slots. Names and files are the page's own: the unit stores no names. @module ui/views/setups */
-import { KITS, NO_FEATURES, PROGRAMS, USER_PROGRAM, curves, fmtHz, kitOf, paramById } from '../../params.js';
+import { DUO_PROGRAM, KITS, NO_FEATURES, PROGRAMS, USER_PROGRAM, curves, fmtHz, kitOf, paramById } from '../../params.js';
 import { SETUP_LENGTH, SLOTS, parseSetup, tooNew } from '../../setup.js';
 import { badge } from '../status.js';
 import { confirmDialog, download, fileName, fill, h, openButton, toast } from '../dom.js';
@@ -56,11 +56,12 @@ function contents({ program, values: v }, app) {
   const pattern = (random, builtIn) => (v[random] ? `random #${v[random]}` : `built-in ${v[builtIn]}`);
   const lfos = [1, 2].filter((n) => v[`lfo${n}Depth`]).map((n) => `${n}: ${says(`lfo${n}Target`).toLowerCase()}`);
   return /** @type {[string, string][]} */ ([
-    ['Program', program === USER_PROGRAM ? `5: ${app.unit?.stored ? `${app.programName(program)}, as it is stored` : 'none is stored, so program 0 comes instead'}` : `${program}: ${p.name.replace(/ \+ 606$/, '')}`],
-    p.kit === '606' && ['Kit', KITS[/** @type {import('../../params.js').Kit} */ (kitOf(program, v.drumBox > 0, app.features))]],
+    ['Program', program === USER_PROGRAM ? `5: ${app.unit?.stored ? `${app.programName(program)}, as it is stored` : 'none is stored, so program 0 comes instead'}` : `${program}: ${p.bass ? p.name.replace(/ \+ 606$/, '') : p.name}`],
+    p.kit === '606' && p.bass && ['Kit', KITS[/** @type {import('../../params.js').Kit} */ (kitOf(program, v.drumBox > 0, app.features))]],
     ['Tempo', says('tempo')],
     p.bass && ['Bass', pattern('bassRandom', 'bassPattern')],
-    p.kit && ['Drums', pattern('drumRandom', 'drumPattern')],
+    program === DUO_PROGRAM && ['808 drums', pattern('bassRandom', 'bassPattern')],
+    p.kit && [program === DUO_PROGRAM ? '606 drums' : 'Drums', pattern('drumRandom', 'drumPattern')],
     p.bass && ['Filter', `${fmtHz(curves.cutoffHz(v.cutoff))}, res. ${says('resonance')}`],
     lfos.length && ['LFO', lfos.join(', ')],
   ].filter(Boolean));

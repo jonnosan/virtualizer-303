@@ -33,21 +33,21 @@ function lfo(app, scope, n) {
   const id = (what) => `lfo${n}${what}`;
   const cc = n === 1 ? 106 : 110;
   const set = (what) => (v) => app.set(id(what), v);
-  const shape = segmented({ label: 'Shape', help: `Random takes a new value every cycle. CC ${cc}.`, class: 'bass shapes', onpick: set('Shape'),
+  const shape = segmented({ label: 'Shape', note: `CC ${cc}`, help: `Random takes a new value every cycle. CC ${cc}.`, class: 'bass shapes', onpick: set('Shape'),
     options: LFO_SHAPES.map((o, i) => ({ label: o.label, value: o.from, icon: icon(i), title: o.label })), onreset: () => app.set(id('Shape'), 0) });
 
   // The speed is one control on the unit; here it is free or a note length.
   let free = 48;
   let sync = LFO_SYNC[3].from;
-  const mode = segmented({ label: 'Speed', class: 'bass', options: [{ label: 'Free', value: 0 }, { label: 'In tempo', value: 1 }],
+  const mode = segmented({ label: 'Speed', note: `CC ${cc + 1}`, class: 'bass', options: [{ label: 'Free', value: 0 }, { label: 'In tempo', value: 1 }],
     onpick: (v) => app.set(id('Speed'), v ? sync : free) });
-  const rate = new Knob({ label: 'Rate', max: FREE_TOP, reset: 48, format: (v) => fmtHz(curves.lfoHz(v)), oninput: set('Speed'), class: 'bass big',
+  const rate = new Knob({ label: 'Rate', note: `CC ${cc + 1}`, max: FREE_TOP, reset: 48, format: (v) => fmtHz(curves.lfoHz(v)), oninput: set('Speed'), class: 'bass big',
     help: `0.05 to 20 Hz. CC ${cc + 1}, 0 to 95. Double-click: 1 Hz.` });
-  const length = menu({ label: 'One cycle lasts', class: 'bass', options: LFO_SYNC.map((o) => ({ label: o.label, value: o.from })), onpick: set('Speed'),
+  const length = menu({ label: 'One cycle lasts', note: `CC ${cc + 1}`, class: 'bass', options: LFO_SYNC.map((o) => ({ label: o.label, value: o.from })), onpick: set('Speed'),
     onreset: () => app.set(id('Speed'), LFO_SYNC[3].from), help: `Follows MIDI clock when there is one, else the internal tempo. CC ${cc + 1}, from 96.` });
-  const depth = new Knob({ label: 'Depth', reset: 0, format: (v) => (v ? `± ${v}` : 'off'), oninput: set('Depth'), class: 'bass big',
+  const depth = new Knob({ label: 'Depth', note: `CC ${cc + 2}`, reset: 0, format: (v) => (v ? `± ${v}` : 'off'), oninput: set('Depth'), class: 'bass big',
     help: `How far it moves the target each way. CC ${cc + 2}. Double-click: off.` });
-  const target = menu({ label: 'Target', class: 'bass wide', options: LFO_TARGETS.map((o) => ({ label: o.label, value: o.from })), onpick: set('Target'),
+  const target = menu({ label: 'Target', note: `CC ${cc + 3}`, class: 'bass wide', options: LFO_TARGETS.map((o) => ({ label: o.label, value: o.from })), onpick: set('Target'),
     onreset: () => app.set(id('Target'), 0), help: `What it moves. CC ${cc + 3}.` });
   for (const [w, what] of [[shape, 'Shape'], [depth, 'Depth'], [target, 'Target'], [rate, 'Speed']]) w.el.dataset.param = id(what);
 

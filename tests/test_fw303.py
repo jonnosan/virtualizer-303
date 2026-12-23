@@ -47,6 +47,7 @@ def eeprom(settings=SETTINGS, at=None, marker=0x00):          # 0x00: load nothi
     ee = bytearray([0xFF]) * 1024
     ee[0x3E8:0x3EC] = settings
     ee[0x3F8] = marker
+    ee[0x3FA:0x3FC] = b'\x33\xCC'               # the signature: settings as they are (test_settings_signature.py has it without)
     for addr, data in (at or {}).items():
         ee[addr:addr + len(data)] = data
     return bytes(ee)
@@ -140,7 +141,7 @@ def test_image_layout(built):
     assert end < 0x8000                                                          # the whole 32 KB
     assert set(plain[end:]) == {0xFF}
     assert plain[0] == 0x02 and plain[1] << 8 | plain[2] == sym['reset']      # LJMP reset
-    assert plain[0x30:0x44] == b'DSP1000P fw 3.03 b3 '
+    assert plain[0x30:0x44] == b'DSP1000P fw 3.03 b4 '
 
 
 # ---- start-up -----------------------------------
@@ -183,15 +184,15 @@ def test_boot57_on_the_dsp_sim():
 
 def test_ping_is_303(image):
     body = ask(boot(image), mon.ping())
-    assert body == bytes([0x40, 3, 3, 3, 7])          # flags: safe program 5 and upload, clap, kit choice
-    assert mon.parse(body) == {'version': '3.3.3', 'flags': 7}
+    assert body == bytes([0x40, 3, 3, 4, 15])         # flags: safe program 5 and upload, clap, kit choice, program 6
+    assert mon.parse(body) == {'version': '3.3.4', 'flags': 15}
 
 
 def test_reply_frame(image):
     b = boot(image)
     b.midi_in(mon.ping())
     b.run_ms(150)
-    assert b.take_tx() == bytes.fromhex('F0 00 20 32 00 07 08 40 03 03 03 07 F7')
+    assert b.take_tx() == bytes.fromhex('F0 00 20 32 00 07 08 40 03 03 04 0F F7')
 
 
 def test_a_program_load_from_eeprom(image):
@@ -363,7 +364,7 @@ def test_running_status(image):
     assert midi(b, [0x90, 60, 100, 60, 0, 64, 100]) == NOTE(60, True) + NOTE(60, False) + NOTE(64, True)
     assert midi(b, [64, 0]) == NOTE(64, False)                  # status still 90 from before
     assert raw(midi(b, [0xB0, 74, 16, 75, 32])) == [(0x24, 16 << 24), (0x25, 32 << 24)]
-    assert midi(b, [0xC0, 5, 6, 0x90, 48, 1]) == NOTE(48, True, 1)       # Cn: one data byte each, no writes
+    assert midi(b, [0xC0, 5, 11, 0x90, 48, 1]) == NOTE(48, True, 1)      # Cn: one data byte each, no writes
     assert midi(b, [0xE0, 0, 64, 0, 65, 0x80, 48, 0]) == NOTE(48, False)  # bend: two bytes each, dropped
 
 

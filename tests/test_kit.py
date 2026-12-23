@@ -112,9 +112,9 @@ def test_remembered_in_the_other_programs(image):
         ref = with_program(image, n)
         assert all(b.dsp.coef[k] == ref.dsp.coef[k] for k in B.program_reads(n)) and send(b, 0x99, 42, 100) == send(ref, 0x99, 42, 100)
         assert send(b, 0xB0, 119, 0) == send(b, 0xB0, 119, 127) == [] and send(b, 0xB9, 20, 9) == send(ref, 0xB9, 20, 9)
-    send(b, 0xC0, 3, ms=100)
-    assert is_kit(b, True)
-    send(b, 0xC0, 1, ms=100)
+    send(b, 0xC0, 3, ms=100)                                                # (1 and 3 mean the 606; test_picks.py)
+    assert is_kit(b, False)
+    send(b, 0xC0, 8, ms=100)
     assert is_kit(b, True)
     assert ask(b, mon.frame(0x08), ms=100) == b'\x48' and is_kit(b, False)  # the whole power-on sound
 

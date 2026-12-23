@@ -72,8 +72,9 @@
 ;                                                  Answered whatever the MIDI channel setting (even off).
 ;   reply    F0 00 20 32 ch 07 08 op|40 ... F7    ch = channel - 1, low nibble. 7F op = refused (unknown op, too few
 ;                                                  arguments, or arguments out of range)
-;   00 ping                          -> 40 03 03 03 07          version 3.3, build 3, flags: bit 0 program 5 and ops 09-0B, with writes
-;                                                               that never get stuck; bit 1 the max 606's clap; bit 2 the kit choice
+;   00 ping                          -> 40 03 03 04 0F          version 3.3, build 4, flags: bit 0 program 5 and ops 09-0B, with writes
+;                                                               that never get stuck; bit 1 the max 606's clap; bit 2 the kit choice;
+;                                                               bit 3 program 6 and Program Changes 7-10
 ;                                                               (0 in earlier builds named b3)
 ;   01 peek sp a0 a1 a2 n (n <= 64)  -> 41 sp a0 a1 a2 n <2n nibbles, high first>
 ;   02 poke sp a0 a1 a2 hi d0..d3    -> 42 sp a0 a1 a2 sum7     (1-4 bytes; bit n of hi = bit 7 of dn; the sum of the
@@ -113,8 +114,9 @@
 ;   Bn 102-105       bass pattern, drum pattern, run / stop, tempo; 106-113 the LFOs; 114-119 delay sync, random bass,
 ;                    random drums, save, load, the kit of programs 1 and 3 (0-63 606, 64-127 808); 123 all notes off
 ;   Cn p             (PCMODE bit 0) program p = 0-4: 303 + second oscillator, 303-lite saw + 606, 808, 303-lite square +
-;                    606, max 606; 5 = the program in the EEPROM, when there is a good one. It takes notes, CCs and pages as 0 does
-;   the drum channel (programs 1-4): notes (DRUMMAP), CC 20-59 (DRUMCC, HITCC), CC 70-80 the pans
+;                    606, max 606; 6 = the 808 kit on OUT L, played by the 303's channel, and the 606 on OUT R; 7-10: prog_pick;
+;                    5 = the program in the EEPROM, when there is a good one. It takes notes, CCs and pages as 0 does
+;   the drum channel (programs 1-4 and 6): notes (DRUMMAP), CC 20-59 (DRUMCC, HITCC), CC 70-80 the pans
 ;   anything else    dropped (other CCs, pressure, bend, system common)
 ;
 ; Settings (EEPROM 0x3E8-0x3EB and 0x3F9; read at boot and after an EEPROM poke). The first four bytes mean what they
@@ -123,7 +125,8 @@
 ;   0x3E9 omni in the original firmware: ignored (there is no omni mode)
 ;   0x3EA program-change mode: bit 0 = receive (picks the program); bit 1 unused
 ;   0x3EB controller mode: bit 0 = CC receive; bit 1 unused
-;   0x3F9 drum channel 1-16: notes and CCs on it go to the drums in programs 1-4, whatever 0x3E8 is (they win when the
+;   0x3FA 0x3FB the signature SIG1 SIG2: without it ee_init sets these bytes right at reset
+;   0x3F9 drum channel 1-16: notes and CCs on it go to the drums in programs 1-4 and 6, whatever 0x3E8 is (they win when the
 ;                  two are the same); anything else (never written) = 10
 ;   0x000-0x17F: the 8 saved setups, 48 bytes each: SLOT_MARK, SNDTAB's values, a checksum (slot_scan). Setup 0 is the
 ;                  power-on sound (boot_sound). (A developer's autoload program, 0x3F8 = 0xA3, lies over them and program 5.)
@@ -186,7 +189,7 @@
 ;   | 65-66     | KEYSEQ WHEELTOT     | key presses and wheel steps since power-up, for the monitor               |
 ;   | 67        | SAVC                | 2 s periods without a key or the wheel, to 0: then the steps' display      |
 ;   | 68-78     | SXBUF               | the SysEx frame after F0, up to 17 bytes (longer frames are dropped)      |
-;   | 79        | PROG                | the loaded program 0-5                                                    |
+;   | 79        | PROG                | the loaded program 0-6                                                    |
 ;   | 7A-7E     | O2WAVE .. O2MIX     | the second oscillator: wave, semitones, cents, level R, level into filter |
 ;   | 7F        | INLEV               | the live input's level (CC 87)                                            |
 ;   | 80-BF     | RX ring             | 64 bytes, filled by the UART ISR                                          |
@@ -194,6 +197,7 @@
 ;   | C4-C7     | BSEED DSEED DSYNC TRANS | random pattern numbers, delay sync, the transposing key               |
 ;   | C8-CB     | KNOBS               | the drum knobs that act on the next hit (CC 30, 52, 53, 54). C8 also      |
 ;   |           | / RM_CA             | / the pointer CA while a program that is not built in is loaded           |
+;   |           |                     | CA (CC 53) in program 0: GATED, 0 = the notes gate the live input         |
 ;   | CC-CF     | LFOT LFOC CLKT DSTEP | LFO tick, clocks at it, MIDI clock timing, delay sync's STEPMS           |
 ;   | D0        | KEYLAST             | the code of the last key press, for the monitor                           |
 ;   | D1-DE     | LFO1 LFO2           | 7 bytes each                                                              |
@@ -231,7 +235,7 @@
 
 VMAJOR  = 3
 VMINOR  = 3
-VBUILD  = 3
+VBUILD  = 4
 
 ; ---- board -------------------------------------------------------------------------------------------------------
 DSP_ST  = 0x00                          ; XDATA low bytes (P2 = 0x80)
@@ -329,15 +333,22 @@ KEYLAST = 0xD0                          ; the code of the last key press (KEYNEW
 SAVC    = 0x67                          ; the steps' display comes after this many more times VAL_T without a key or the wheel
 SXBUF   = 0x68
 SXMAX   = 17                            ; the longest frame answered is 17 bytes (poke with one byte too many)
-PROG    = 0x79                          ; the loaded program, the MIDI program number 0-5
+PROG    = 0x79                          ; the loaded program, the MIDI program number 0-6
 O2WAVE  = 0x7A                          ; the second oscillator (program 0): 0 saw, 1 square
 O2SEMI  = 0x7B                          ; 0-48 = -24..+24 semitones
 O2FINE  = 0x7C                          ; 0-100 = -50..+50 cents
 O2LVL   = 0x7D                          ; level on OUT R 0-127
 O2MIX   = 0x7E                          ; level into the filter 0-127
-P_USER  = 5                             ; the last one: the program in the EEPROM
+P_USER  = 5                             ; the program in the EEPROM
+PC_SAW8 = 7                             ; Program Changes that are a program with a setting (prog_pick)
+PC_SQR8 = 8
+PC_FX   = 9
+PC_GATE = 10
+PC_N    = 11
+P_DUO   = 6                             ; two kits: the 808's on OUT L, the 606's on OUT R
 O2LVL_DEF = 26                          ; the second oscillator: about as loud on OUT R as the 303 on OUT L with its defaults
-VFLAGS  = 7                             ; ping: 1 program 5 and the upload, both with safe writes; 2 the max 606's clap; 4 the kit choice
+VFLAGS  = 15                            ; ping: 1 program 5 and the upload, both with safe writes; 2 the max 606's clap; 4 the kit choice;
+                                        ; 8 program 6, Program Changes 7-10
 P_808   = 2                             ; the drum-only programs: no 303 voice
 P_MAX   = 4
 KIT_MAX = 3                             ; get_kit: 0 none, 1 606, 2 808, 3 max 606
@@ -383,6 +394,7 @@ CC_DSYNC = 114                          ; 114 delay sync, 115 random bass, 116 r
 STACK   = 0xDE                          ; the stack: 0xDF-0xFF, 33 bytes (the deepest paths, a page change that writes a
                                         ; setting and a step's drum after a setup load, need 20, and both interrupts on top
                                         ; 10: up to 0xFC)
+GATED   = 0xCA                          ; (KNOBS + 2: no LFO target; 64 after every load) in program 0: 0 = Program Change 10
 KNOBS   = 0xC8                          ; CC 30, 52, 53, 54 of the drum channel (0-127, 64 = fitted); 0xC8-0xDE: INDIRECT only
 RM_CA   = 0xC8                          ; while such a program comes in: its coefficient pointer CA, 0 = not known
 LFO_BUSY = 24                           ; lfo_poll waits while this many MIDI bytes do
@@ -453,6 +465,9 @@ SPL_T1  = 3                             ; power-on display: "3." until T256 = 3,
 SPL_T2  = 6
 EE_SET  = 0x3E8                         ; settings
 EE_MARK = 0x3F8
+EE_SIG  = 0x3FA                         ; SIG1, SIG2: the settings are this firmware's (ee_init)
+SIG1    = 0x33
+SIG2    = 0xCC
 EE_WAIT = 6                             ; ticks after an EEPROM byte write
 BOOTLEN = 258                           ; words in a TMS57002 program load (ST0, ST1, 256 instructions)
 ; the panel UI; times in key scans of 8 ms (a timer set between two scans runs out after N - 1 to N scans)
@@ -507,7 +522,7 @@ J_PANEL = 0x08                          ; JOB / JREQ bit 3: asked for at the pan
         .org    0x002B
         ljmp    tick_isr                ; Timer2: the 1 ms tick
         .org    0x0030
-        .ascii  "DSP1000P fw 3.03 b3 "      ; for whoever reads the chip
+        .ascii  "DSP1000P fw 3.03 b4 "      ; for whoever reads the chip
 
 ; =====================================================================================================================
 ; reset
@@ -538,6 +553,7 @@ reset:  mov     ie,#0
         lcall   wheel_init
         lcall   uart_init
         lcall   dsp_boot
+        lcall   ee_init
         lcall   ld_settings
         lcall   seq_init
         lcall   o2_defaults
@@ -1584,7 +1600,25 @@ vconst: mov     r0,#KNOBS               ; the hit knobs back to the middle
         anl     SEQF,#~SF_KITD          ; ... and the 606's settings
         mov     r0,#DSTEP               ; a new program: the synced delay time is written again
         mov     @r0,#0
-        lcall   progtab
+        mov     a,PROG
+        cjne    a,#P_DUO,5$
+        lcall   w_zero                  ; program 6: the two slots its kits share, then the start values of program 1's kit twice
+        mov     b,#0x16
+        lcall   dsp_wr
+        lcall   w_full
+        mov     b,#0x45
+        lcall   dsp_wr
+        lcall   3$
+        orl     SEQF,#SF_KITD
+        lcall   3$
+        lcall   w_zero                  ; (its noise from another seed)
+        mov     W0,#0x35
+        mov     b,#SLOT_NOISE
+        ljmp    kit_wr                  ; kit_sync, which comes next, finds SF_KITD set and gives it the 808's settings
+3$:     mov     dptr,#DUO_INIT
+        mov     r7,#DUO_INIT_N
+        sjmp    6$
+5$:     lcall   progtab
         mov     a,#5                    ; then the start-value list: hi lo, count
         movc    a,@a+dptr
         push    acc
@@ -1596,7 +1630,7 @@ vconst: mov     r0,#KNOBS               ; the hit knobs back to the middle
         mov     r7,a
         pop     dpl
         pop     dph
-        ljmp    wr_list
+6$:     ljmp    wr_list
 
 ; A = 0-4: the loaded program
 get_mode:
@@ -1611,9 +1645,21 @@ get_kit:
 1$:     cjne    a,#P_MAX,2$
         mov     a,#KIT_MAX
         ret
-2$:     cjne    a,#P_USER,3$
+2$:     cjne    a,#P_USER,4$
         clr     a
+4$:     cjne    a,#P_DUO,3$
+        mov     a,#1                    ; two of them, both built like the 606 (duo_left)
 3$:     ret
+; C = 1: program 6 with its left kit, the 808, in hand (SF_KITD). The right one is in hand but for the moments a left one is played or
+; set, all in the main loop. Uses A.
+duo_left:
+        mov     a,PROG
+        cjne    a,#P_DUO,1$
+        mov     a,SEQF
+        mov     c,acc.3
+        ret
+1$:     clr     c
+        ret
 ; A = 0 in the programs that take all of the full 303's notes, CCs and pages, and have no drums: 0 and 5
 is_p0:  mov     a,PROG
         jz      1$
@@ -1639,7 +1685,10 @@ rom_load:
         setb    ALDONE                  ; a program is in: no automatic load any more, writes go through
         setb    RM_HOST
         lcall   load_cmd
-        lcall   progtab                 ; words hi lo, their number lo, blocks of 256 begun, zero words to add
+        mov     a,PROG
+        cjne    a,#P_DUO,2$
+        sjmp    duo_load
+2$:     lcall   progtab                 ; words hi lo, their number lo, blocks of 256 begun, zero words to add
         movc    a,@a+dptr
         mov     r2,a
         mov     a,#1
@@ -1664,6 +1713,44 @@ rom_load:
         lcall   dsp_fill
 1$:     mov     a,#0x6F
         ljmp    dsp_cmd
+; program 6 (gen_duo606.py) from program 1's words: the set-up, DUO_PAD times nothing, saom, the kit with its slots KIT_UP higher and
+; OUT L at its end, then the kit and the end as they are
+duo_load:
+        lcall   dsp_setup
+        mov     r7,#DUO_PAD
+        mov     r5,#3
+        lcall   dsp_fill
+        mov     W0,#DUO_SAOM0
+        mov     W1,#DUO_SAOM1
+        mov     W2,#DUO_SAOM2
+        lcall   dsp_word
+        mov     dptr,#DUO_KIT
+        mov     r7,#DUO_N
+3$:     mov     r1,#W0
+4$:     clr     a
+        movc    a,@a+dptr
+        mov     @r1,a
+        inc     dptr
+        inc     r1
+        cjne    r1,#W0 + 3,4$
+        mov     a,W2
+        add     a,#256 - KIT_LOW
+        jnc     5$
+        mov     a,W2
+        add     a,#KIT_UP
+        mov     W2,a
+5$:     lcall   dsp_word
+        djnz    r7,3$
+        mov     W0,#DUO_OUTL0
+        mov     W1,#DUO_OUTL1
+        mov     W2,#DUO_OUTL2
+        lcall   dsp_word
+        mov     dptr,#DUO_KIT
+        mov     r6,#DUO_REST
+        mov     r7,#1
+        lcall   dsp_words
+        mov     a,#0x6F
+        ljmp    dsp_cmd
 
 ; write one coefficient (W0-W3) to slot B, unless the loaded program never reads it: such a write stays stuck in the host port, and the
 ; next one, to whatever slot, is stored with its data. Keeps R0-R7 but what dsp_wr uses (R0, R6).
@@ -1676,7 +1763,12 @@ vwr:    jb      ALDONE,7$
         cjne    a,#P_USER,8$
         sjmp    rm_wr
 6$:     ljmp    dsp_wr
-8$:     push    dpl
+8$:     cjne    a,#P_DUO,81$
+        mov     a,b                     ; its kits have the slots of program 1's
+        add     a,#256 - KIT_LOW
+        jnc     9$
+        mov     a,#1
+81$:    push    dpl
         push    dph
         dec     a                       ; READS: 32 bytes each for programs 1-4
         swap    a
@@ -1698,8 +1790,15 @@ vwr:    jb      ALDONE,7$
         anl     a,#0x07
         lcall   bitmask
         anl     a,r6
-        jnz     6$
+        jnz     kit_wr
         ret
+; coefficient B <- W0-W3; in program 6 with the left kit in hand, the same one of that kit (B is that slot then)
+kit_wr: lcall   duo_left
+        jnc     1$
+        mov     a,b
+        add     a,#KIT_UP
+        mov     b,a
+1$:     ljmp    dsp_wr
 ; the same for a slot that every built-in program with a 303 voice reads: only another program is asked
 cwr:    mov     a,LDIX
         jnz     rm_wr
@@ -1856,7 +1955,7 @@ wr_list:
         inc     dptr
         inc     r0
         djnz    r6,2$
-        lcall   dsp_wr
+        lcall   kit_wr
         djnz    r7,1$
         ret
 
@@ -1906,21 +2005,30 @@ lfo_base64:
 kit_set:
         xrl     a,SEQF
         jb      acc.7,1$
-        ret
+2$:     ret
 1$:     xrl     SEQF,#SF_KIT
-        lcall   get_kit
-        cjne    a,#1,kit_sync           ; (the other programs: remembered)
+        mov     a,PROG
+        jnb     acc.0,2$                ; (not 1 or 3: remembered)
         lcall   lfo_base64
 ; the DSP's settings follow the kit wanted, when they do not yet. Uses R0-R7, B, DPTR.
 kit_sync:
         jb      LDOPEN,9$               ; (a load by SysEx: nothing gets to the DSP, and KNOBS holds RM_CA)
         lcall   get_kit
         cjne    a,#1,9$
+        mov     a,PROG
+        cjne    a,#P_DUO,2$             ; (it has both, for good: only after a load is there something to do)
+        mov     a,SEQF
+        jnb     acc.3,9$
+        sjmp    kit_vals
+2$:
         mov     a,SEQF
         swap    a
         xrl     a,SEQF
-        jnb     acc.3,9$
-        xrl     SEQF,#SF_KITD
+        jb      acc.3,3$
+9$:     ret
+3$:     xrl     SEQF,#SF_KITD
+; the settings of the kit SF_KITD names, all its controls at 64
+kit_vals:
         mov     W3,#0x9A                ; the hats' highpass has no control: 0x3999999A or 0x7999999A
         mov     W2,#0x99
         mov     W1,#0x99
@@ -1943,6 +2051,9 @@ kit_sync:
         cjne    a,#32,1$
         pop     D2
         pop     D1
+        mov     a,PROG
+        cjne    a,#P_DUO,9$
+        anl     SEQF,#~SF_KITD
 9$:     ret
 
 ; no note sounds, no gate is the sequencer's
@@ -2062,6 +2173,62 @@ voice_param:
         ljmp    vwr
 9$:     ret
 
+; at reset: settings without this firmware's signature are the original's, or nobody's. The two channels stay if they are 1-16, else 1 and
+; 10; program changes and CCs are received; the start-up switch is off. All is read back, and the signature comes last: a start cut short
+; or a write that was lost, and the next start does it again. One bad read must not cost the settings: the signature, and a channel that
+; is not 1-16, are read twice. Uses A, B, DPTR, R3-R5.
+ee_init:
+        lcall   2$
+        jz      1$
+        lcall   2$
+        jz      1$
+        mov     r3,#0                   ; what did not hold
+        mov     dptr,#EE_SET
+        mov     r4,#1
+        lcall   3$
+        mov     dptr,#EE_SET + 2
+        mov     r4,#1
+        lcall   5$
+        inc     dptr
+        lcall   5$
+        mov     dptr,#EE_MARK
+        mov     r4,#0xFF
+        lcall   5$
+        inc     dptr                    ; EE_DCH
+        mov     r4,#DCH_DEF
+        lcall   3$
+        mov     a,r3
+        jnz     1$
+        mov     dptr,#EE_SIG
+        mov     a,#SIG1
+        lcall   ee_wr
+        inc     dptr
+        mov     a,#SIG2
+        ljmp    ee_wr
+2$:     mov     dptr,#EE_SIG            ; A = 0: it is there
+        lcall   ee_rd
+        xrl     a,#SIG1
+        jnz     1$
+        inc     dptr
+        lcall   ee_rd
+        xrl     a,#SIG2
+1$:     ret
+3$:     lcall   4$                      ; the channel at DPTR: R4 unless it is 1-16
+        jz      1$
+        lcall   4$
+        jz      1$
+5$:     mov     a,r4                    ; R4 to DPTR
+        lcall   ee_wr
+        lcall   ee_rd
+        xrl     a,r4
+        orl     a,r3
+        mov     r3,a
+        ret
+4$:     lcall   ee_rd
+        dec     a
+        anl     a,#0xF0
+        ret
+
 ; EEPROM 0x3E8-0x3EB -> CHAN - PCMODE CCMODE, then 0x3F9 -> DCH (the drum channel; not 1-16, as never written: 10).
 ; 0x3E9 (the original firmware's omni byte) is read into DCH's place and overwritten.
 ld_settings:
@@ -2160,9 +2327,68 @@ pc_msg: mov     a,PCMODE
         jnb     P5OK,9$
         lcall   prog_set                ; (up to 0.19 s)
         ljmp    seq_sync
-1$:     jnc     9$
-        ljmp    prog_set
+1$:     add     a,#256 - PC_N
+        jc      9$
+        mov     a,D1
+        sjmp    prog_pick
 9$:     ret
+
+; A = what a Program Change or page Pr asks for. 0-6 are the programs themselves; 7 and 8 are 1 and 3 with the 808 kit, which 1 and 3 then
+; mean the 606 for; 9 is 0 in FX mode with the live input up; 10 is 0 with the input up in place of the oscillators, which are silent, so
+; that the notes gate it. 0 ends both. Uses R0-R7, B, DPTR.
+prog_pick:
+        mov     r7,#0
+        jz      4$
+        cjne    a,#PC_FX,9$
+        mov     r7,#0x80
+        lcall   10$
+        mov     a,#1
+        ljmp    fx_set
+9$:     cjne    a,#PC_GATE,1$
+        mov     r7,#0x40
+        lcall   10$
+        mov     r0,#GATED
+        mov     @r0,#0
+        lcall   w_zero
+        mov     b,#0x4C
+        ljmp    vwr
+10$:    lcall   fx_state                ; R7 = the state wanted: nothing to do when it is there
+        xrl     a,r7
+        orl     a,PROG
+        orl     a,LDIX
+        jnz     11$
+        pop     acc                     ; (back to prog_pick's caller)
+        pop     acc
+        ret
+11$:    lcall   4$
+        mov     a,#127
+        ljmp    inlev_set
+1$:     cjne    a,#PC_SAW8,2$
+        mov     a,#1
+        sjmp    3$
+2$:     cjne    a,#PC_SQR8,5$
+        mov     a,#3
+3$:     mov     r7,#SF_KIT
+        sjmp    6$
+4$:     lcall   fx_state
+        jz      7$
+        clr     a
+        mov     PROG,a                  ; out of FX mode: loaded anew, the input down again
+        ljmp    mode_load
+5$:     jnb     acc.0,7$
+        cjne    a,#P_USER,6$
+7$:     ljmp    prog_set
+6$:     mov     r6,a
+        cjne    a,PROG,8$
+        mov     a,LDIX
+        jnz     8$
+        mov     a,r7                    ; it runs: only another kit, perhaps
+        ljmp    kit_set
+8$:     anl     SEQF,#~SF_KIT
+        mov     a,r7
+        orl     SEQF,a
+        mov     a,r6
+        sjmp    7$
 
 ; a whole channel message: RS, D1, D2
 chmsg:  mov     a,PROG
@@ -2195,7 +2421,27 @@ chmsg:  mov     a,PROG
         xrl     a,RS
         anl     a,#0x0F
         jnz     9$                      ; another channel
-        mov     a,RS
+        mov     a,PROG
+        cjne    a,#P_DUO,75$
+        mov     a,RS                    ; program 6: its notes and CCs up to 59 are the left kit's
+        anl     a,#0xF0
+        cjne    a,#0x90,71$
+        mov     a,D2
+        jz      9$
+        orl     SEQF,#SF_KITD
+        lcall   drum_note
+        sjmp    72$
+71$:    cjne    a,#0xB0,9$
+        mov     a,D1
+        add     a,#256 - 60
+        jc      75$
+        mov     a,CCMODE
+        jnb     acc.0,9$
+        orl     SEQF,#SF_KITD
+        lcall   drum_cc
+72$:    anl     SEQF,#~SF_KITD
+        ret
+75$:    mov     a,RS
         anl     a,#0xF0
         cjne    a,#0x90,2$
         mov     a,D2
@@ -2321,6 +2567,7 @@ key_on: mov     a,SEQF
 key_off:
         mov     r0,#TRANS
         mov     a,@r0
+        jz      1$                      ; (none held: note 0 is a note like any other)
         cjne    a,D1,1$
         mov     @r0,#0
         ret
@@ -2835,7 +3082,25 @@ virt_get:
         mov     a,#PG_SLOT
         lcall   pgf
         jnz     11$
-        ljmp    get_mode
+        mov     a,PROG                  ; as prog_pick has it
+        jnz     15$
+        lcall   fx_state
+        jz      19$
+        jb      acc.7,17$
+        mov     a,#PC_GATE
+        ret
+17$:    mov     a,#PC_FX
+        ret
+15$:    cjne    a,#1,16$
+        sjmp    18$
+16$:    cjne    a,#3,19$
+18$:    mov     a,SEQF
+        rlc     a
+        mov     a,PROG
+        jnc     19$
+        rr      a                       ; 1 -> 0x80, 3 -> 0x81
+        add     a,#PC_SAW8 - 0x80
+19$:    ret
 11$:    cjne    a,#13,10$
         mov     a,SEQF                  ; SF_KIT
         rl      a
@@ -2895,10 +3160,12 @@ virt_set:
         mov     a,r6
         cjne    a,#P_USER,10$
         jb      P5OK,10$
-        cjne    a,PROG,13$              ; there is none (any more): 4 is the last, but one that still runs stays
+        cjne    a,PROG,13$              ; there is none (any more): passed over, up or down, but one that still runs stays
         ret
-13$:    dec     a
-10$:    ljmp    prog_set
+13$:    mov     a,#P_DUO
+        jnc     10$
+        mov     a,#P_USER - 1
+10$:    ljmp    prog_pick
 11$:    cjne    a,#13,14$
         mov     a,r6
         rr      a
@@ -3019,13 +3286,29 @@ inlev_wr:
         ljmp    vwr
 
 ; A = 1: FX mode (the VCA held open, the oscillator muted: the input through filter, drive and delay); 0: back to the bass
+; A: 0 the 303 plays, else bit 7 = FX mode, bit 6 = the notes gate the input (in program 0: elsewhere GATED is a drum's knob). Uses R0.
+fx_state:
+        mov     r0,#GATED
+        mov     a,@r0
+        cpl     a
+        anl     a,#0x40
+        mov     r0,a
+        mov     a,PROG
+        jz      1$
+        mov     r0,#0
+1$:     mov     a,SEQSP
+        anl     a,#0x80
+        orl     a,r0
+        ret
 fx_set: jz      1$
         lcall   is_p0                   ; programs 0 and 5 only: the others cannot mute the oscillator
         jnz     9$
         orl     SEQSP,#0x80
         ljmp    fx_open
-1$:     mov     a,SEQSP
-        jnb     acc.7,9$
+1$:     lcall   fx_state
+        jz      9$
+        mov     r0,#GATED
+        mov     @r0,#64
         anl     SEQSP,#0x7F
         clr     GATEF
         lcall   w_zero
@@ -3041,6 +3324,8 @@ fx_set: jz      1$
 9$:     ret
 fx_open:
         lcall   w_zero
+        mov     b,#K_ACCG               ; no accent stays on
+        lcall   vwr
         mov     b,#0x4C
         lcall   vwr
         lcall   w_full
@@ -3865,6 +4150,7 @@ seq_step:
         jnz     2$
         mov     BEATT,#BEAT_T           ; a beat: the light
 2$:     anl     UFLAGS,#~UF_HITS
+        lcall   seq_left
         lcall   seq_drums
         mov     r0,#BSEED
         mov     a,@r0
@@ -4033,7 +4319,10 @@ hit_voice:
         movc    a,@a+dptr
         add     a,#KNOBS
         mov     r0,a
-        mov     a,@r0
+        lcall   duo_left                ; (program 6 keeps its left kit's one in the next byte)
+        jnc     8$
+        inc     r0
+8$:     mov     a,@r0
         cjne    a,#64,3$
         sjmp    5$                      ; in the middle: the hit's value stands
 3$:     mov     r1,a
@@ -4208,6 +4497,14 @@ drum_hits:
 12$:    mov     a,r5
         clr     acc.4
         mov     r5,a
+        mov     a,PROG
+        cjne    a,#P_DUO,13$
+        mov     a,r5
+        jz      11$
+        lcall   duo_left
+        jnc     10$
+        setb    HITL
+        sjmp    11$
 13$:
         lcall   has_303                 ; for the steps' display: with the 303 on OUT L any drum is OUT R's, else any but the kick
         jnz     10$
@@ -4273,6 +4570,10 @@ drum_ccs:
 103$:   mov     a,D1                    ; a knob of the hits: kept for the next hit
         mov     r2,#0
         cjne    a,#30,11$
+        lcall   duo_left
+        clr     a
+        rlc     a
+        mov     r2,a
         sjmp    14$
 11$:    clr     c
         subb    a,#52
@@ -4281,6 +4582,9 @@ drum_ccs:
 13$:    jnc     12$
         inc     a
         mov     r2,a
+        mov     a,PROG
+        cjne    a,#P_DUO,14$
+        ret                             ; (its kits have no toms)
 14$:    mov     a,r2
         add     a,#KNOBS
         mov     r0,a
@@ -4335,22 +4639,26 @@ drum_ccs:
         sjmp    1$
 9$:     ret
 
-; the drum programs: the drum pattern's hits of the step just taken
+; the drum programs: the drum pattern's hits of the step just taken. seq_left, called before: in program 6 the bass pattern's number
+; picks a drum pattern for the left kit. (Not one call deeper than the others: the stack is full.)
 seq_drums:
         lcall   is_p0
-        jz      9$
-        mov     r0,#DSEED
+        jnz     1$
+        ret
+1$:     mov     a,PROG
+        cjne    a,#P_DUO,3$
+        anl     SEQF,#~SF_KITD
+3$:     mov     r0,#DSEED
+        mov     a,SEQF
+seq_mask:
+        anl     a,#0x70                 ; pattern * 16
+        mov     r2,a
         mov     a,@r0
         jz      1$
         lcall   gen_drums
         jz      9$
         ljmp    drum_hits
-1$:     mov     a,SEQF
-        swap    a
-        anl     a,#0x07
-        swap    a                       ; pattern * 16
-        mov     r2,a
-        mov     a,SEQSP
+1$:     mov     a,SEQSP
         anl     a,#0x0F
         add     a,r2
         mov     dptr,#DRUMS
@@ -4358,6 +4666,14 @@ seq_drums:
         jz      9$
         ljmp    drum_hits
 9$:     ret
+seq_left:
+        mov     a,PROG
+        cjne    a,#P_DUO,seq_l9
+        orl     SEQF,#SF_KITD
+        mov     r0,#BSEED
+        mov     a,SEQSP
+        sjmp    seq_mask
+seq_l9: ret
 
 seq_cc_run:
         mov     a,D2
@@ -4452,6 +4768,8 @@ has_303:
         xrl     a,#P_808
         jz      1$
         xrl     a,#P_808 ^ P_MAX
+        jz      1$
+        xrl     a,#P_MAX ^ P_DUO
 1$:     ret
 
 shr32:  clr     c
@@ -4984,6 +5302,8 @@ own_prog:
         clr     LDOPEN
         mov     LDIX,#LD_DONE
         mov     PROG,#0
+        mov     r0,#GATED
+        mov     @r0,#64
         anl     SEQSP,#0x7F             ; (no FX mode)
         ljmp    gate_free
 

@@ -8,7 +8,8 @@
 import { FIRMWARE, Unit } from '../unit.js';
 import { createDemoPort } from '../demo/demo.js';
 import * as midi from '../webmidi.js';
-import { NO_FEATURES, PROGRAMS, USER_PROGRAM, defaultOf, kitOf, paramByCC, paramById } from '../params.js';
+import { MidiLog } from '../midilog.js';
+import { DUO_PROGRAM, NO_FEATURES, PICKS, PROGRAMS, USER_PROGRAM, defaultOf, kitOf, kitPlays, paramByCC, paramById } from '../params.js';
 import { lookAtStore, pendingStore } from '../dsp/store.js';
 import * as upload from '../dsp/upload.js';
 import { takeLock } from '../dsp/locks.js';
@@ -74,6 +75,8 @@ export class Scope {
 export class App extends EventTarget {
   constructor() {
     super();
+    /** What went over the MIDI line. */
+    this.midi = new MidiLog();
     /** @type {State} */
     this.state = 'none';
     /** @type {Unit | null} */
@@ -250,6 +253,7 @@ export class App extends EventTarget {
       } catch { /* nothing kept */ }
     }
     const unit = new Unit(port, options);
+    unit.tap = (out, bytes, context) => this.midi.add(out, bytes, context);
     let closed = false;
     unit.addEventListener('closed', () => {
       closed = true;
@@ -488,6 +492,14 @@ export class App extends EventTarget {
     return this.unit?.program ?? 0;
   }
 
+  /** The number the unit shows for what it plays: the program, or 7 to 10 for one with a setting. */
+  get pick() {
+    const { program } = this;
+    if (!this.features.duo) return program;
+    if (program === 0) return this.value('fxMode') ? 9 : this.sound?.gated ? 10 : 0;
+    return this.kit === '808s' ? (program === 1 ? 7 : 8) : program;
+  }
+
   /** What the unit's build of the firmware can do. */
   get features() {
     return this.unit?.features ?? NO_FEATURES;
@@ -506,12 +518,13 @@ export class App extends EventTarget {
   /** A program's name as it is now: with the kit that is chosen, or the stored program's own. @param {number} program */
   programName(program) {
     if (program === USER_PROGRAM) return this.user?.name || PROGRAMS[program].name;
+    if (program > DUO_PROGRAM || this.features.duo) return (PICKS.find((x) => x.number === program) ?? PROGRAMS[program])?.name ?? '';
     return this.kitOf(program) === '808s' ? PROGRAMS[program].name.replace('606', '808') : PROGRAMS[program].name;
   }
 
   /** Programs as people read them. Program 5 takes what program 0 takes; it is named only where there is one. @param {ReadonlyArray<number>} list */
   programWords(list) {
-    return programList(list.filter((n) => n !== USER_PROGRAM || this.unit?.stored));
+    return programList(list.filter((n) => (n !== USER_PROGRAM || this.unit?.stored) && (n !== DUO_PROGRAM || this.features.duo)));
   }
 
   /** @param {import('../unit.js').Sound} sound */
@@ -557,7 +570,7 @@ export class App extends EventTarget {
       const words = this.programWords(p.programs);
       return `Only in program${/\D/.test(words) ? 's' : ''} ${words}.`;
     }
-    if (p.kit && p.kit !== this.kit) return 'Another kit plays now.';
+    if (p.kit && !kitPlays(p.kit, this.kit, this.program)) return 'Another kit plays now.';
     if (id === 'delayTime' && this.value('delaySync') > 14) return 'Tied to the tempo.';
     return this.unit.blocked(p.channel, p.kind === 'program' ? 'program' : 'cc');
   }
@@ -654,7 +667,8 @@ export class App extends EventTarget {
       if (!this.unit) return;
       if (program === USER_PROGRAM && !this.unit.stored) return void toast('The unit has no program of your own yet: store one in the DSP lab.', 'error');
       if (this.lab) {
-        await this.alone((unit) => upload.returnToFirmware(unit, { ...this.labOptions, prog: program }));
+        await this.alone((unit) => upload.returnToFirmware(unit, { ...this.labOptions, prog: PICKS.find((x) => x.number === program)?.program ?? program }));
+        if (program > DUO_PROGRAM) await this.unit.programChange(program);
         this.labEnded();
         toast(`Program ${program}: ${this.programName(program)}`);
         return;

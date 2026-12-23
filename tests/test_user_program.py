@@ -185,7 +185,7 @@ def test_panel_pages(b):
     b.run_ms(1000)
     goto(b, 'Pr')
     b.run_ms(900)
-    b.wheel(5)                                                              # accelerated past the end: the last one there is
+    turn(b, 5)
     b.run_ms(300)
     assert b.iram[PROG] == 5 and shown(b) == VALUE(5) and is_mono(b)
     assert visible(5) == visible(0) and [PAGES[i].label for i in range(len(PAGES)) if i not in visible(5)] == ['dP', 'bo']
@@ -204,6 +204,8 @@ def test_panel_pages(b):
     goto(b, 'Pr')
     b.run_ms(900)
     turn(b, 1)
+    assert b.iram[PROG] == 6
+    turn(b, -1)
     assert b.iram[PROG] == 5
     turn(b, -1)
     assert b.iram[PROG] == 4
@@ -217,13 +219,15 @@ def test_nothing_stored_nothing_to_choose(image):
     assert b.iram[PROG] == 0 and len(b.dsp.loads) == n
     goto(b, 'Pr')
     b.run_ms(900)
-    b.wheel(9)
-    b.run_ms(100)
+    turn(b, 4)
+    assert b.iram[PROG] == 4 and shown(b) == VALUE(4)
+    turn(b, 1)                                                              # passed over
+    assert b.iram[PROG] == 6 and shown(b) == VALUE(6)
+    turn(b, -1)
     assert b.iram[PROG] == 4 and shown(b) == VALUE(4)
     n = len(b.dsp.loads)
-    turn(b, 2)
-    assert b.iram[PROG] == 4 and len(b.dsp.loads) == n
-    send(b, 0xC0, 6, ms=300)
+    send(b, 0xC0, 5, ms=300)
+    send(b, 0xC0, 11, ms=300)
     assert b.iram[PROG] == 4 and len(b.dsp.loads) == n
 
 
@@ -364,18 +368,16 @@ def test_an_overflow_inside_sysex_drops_the_frame(b):
     assert ask(b, mon.ping())[0] == 0x40
 
 
-def test_a_removed_program_that_runs_stays_at_the_top_of_the_page(b):
+def test_a_removed_program_that_runs_stays_until_another_one(b):
     send(b, 0xC0, 5, ms=300)
     goto(b, 'Pr')
     b.run_ms(900)
     ask(b, U.remove(), ms=100)
-    n = len(b.dsp.loads)
-    turn(b, 2)
-    assert not ok(b) and b.iram[PROG] == 5 and len(b.dsp.loads) == n and shown(b) == VALUE(5)
+    assert not ok(b) and b.iram[PROG] == 5 and shown(b) == VALUE(5)
     turn(b, -1)
     assert b.iram[PROG] == 4
-    turn(b, 2)
-    assert b.iram[PROG] == 4
+    turn(b, 1)
+    assert b.iram[PROG] == 6
 
 
 def test_what_the_check_does_not_look_at(image):
