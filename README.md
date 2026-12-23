@@ -45,6 +45,8 @@ sequences in the host program come out the same: [SOURCE.md](SOURCE.md#what-foll
 
 ## Web editor
 
+[![The web editor: a copy of the unit's front panel, the programs, the sound controls and a keyboard](docs/web-editor.png)](https://vp303.jamtronix.com)
+
 **<https://vp303.jamtronix.com>** shows every control of the firmware on one page: the sound, the drum kits, the sequencer, the LFOs, the
 setups (also as files), a live copy of the front panel, a MIDI log, [installing the firmware](https://vp303.jamtronix.com/#install) and going back, and a lab for DSP programs of your own, which can also store one in the unit.
 
