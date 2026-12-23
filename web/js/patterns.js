@@ -29,7 +29,10 @@ export function parseBass(text) {
     (t === '-' ? null : bassStep(noteNumber(t.replace(/[!~]/g, '')), t.includes('!'), t.includes('~'))));
 }
 
-/** The eight bass patterns (CC 102). @type {ReadonlyArray<BassStep[]>} */
+/** The number of the empty pattern: a MIDI Start then plays nothing of the unit's own, and keys play as when it is stopped. */
+export const EMPTY_PATTERN = 8;
+
+/** The eight bass patterns (CC 102), and the empty one. @type {ReadonlyArray<BassStep[]>} */
 export const BASS_PATTERNS = Object.freeze([
   'A1 - A1 A2! - C2~ D2 - A1 - E2! - G1 - A1~ A2',
   'A1 A1 A2 A1! C2 A1 A2! A1 A1 G1~ A1 E2! A1 A2~ G2 E2',
@@ -39,6 +42,7 @@ export const BASS_PATTERNS = Object.freeze([
   'A1! A1 A1 A2~ A1 A1 C3! A1 A1 A2 A1! A1 G2~ E2 D2 C2',
   'E2~ E2 - A1! - A1 A2! - D2~ C2 - A1 - G1! A1~ A2',
   'A1 - - - A1! - - - C2 - - - G1~ A1 E2! -',
+  '- - - - - - - - - - - - - - - -',
 ].map(parseBass));
 
 /** A drum step from its mask: bit 0 kick, 1 snare, 2 closed hat, 3 open hat, 4 clap. @param {number} m @returns {DrumStep} */
@@ -48,7 +52,7 @@ const drumStep = (m) => ({ kick: !!(m & 1), snare: !!(m & 2), closed: !!(m & 4),
 const parseDrums = (rows) =>
   Array.from({ length: 16 }, (_, i) => drumStep(rows.reduce((m, r, bit) => m | (r[i] === 'x' ? 1 << bit : 0), 0)));
 
-/** The eight drum patterns (CC 103). The max 606 accents every hit on steps 1, 5, 9 and 13.
+/** The eight drum patterns (CC 103), and the empty one. The max 606 accents every hit on steps 1, 5, 9 and 13.
  *  @type {ReadonlyArray<DrumStep[]>} */
 export const DRUM_PATTERNS = Object.freeze([
   ['x...x...x...x...', '....x.......x...', 'x.x.x.x.x.x.x.x.', '......x.......x.'],
@@ -59,6 +63,7 @@ export const DRUM_PATTERNS = Object.freeze([
   ['x..x..x...x..x..', '....x.......x...', 'xxxxxxxxxxxxxx.x', '..............x.'],
   ['x.x.......xx....', '....x.......x...', 'x.x.x.x.x.x.x.x.', '................'],
   ['x...x...x...x.x.', '....x..x.x..x.xx', '................', 'x.x.x.x.x.x.x.x.'],
+  [],
 ].map(parseDrums));
 
 /** The firmware's byte mixer. @param {number} a */

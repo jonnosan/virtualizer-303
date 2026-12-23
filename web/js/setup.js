@@ -23,7 +23,7 @@ const SEQF = 0x0B;
 export const SOUND = Object.freeze([
   [0x79, LAST_PROGRAM], [0x7A, 1], [0x7B, 48], [0x7C, 100], [0x7D, 127], [0x7E, 127], [0x7F, 127],
   .../** @type {[number, number][]} */ (Array.from({ length: 17 }, (_, i) => [0x24 + i, 127])),
-  [0xC4, 127], [0xC5, 127], [0xC6, 8], [STEP_MS, 200], [SEQSP, PATTERN], [SEQF, BOX | PATTERN],
+  [0xC4, 128], [0xC5, 128], [0xC6, 8], [STEP_MS, 200], [SEQSP, PATTERN], [SEQF, BOX | PATTERN],
   [0xD1, 0xD4], [0xD2, 127], [0xD3, 127], [0xD7, 127], [0xD8, 0xD4], [0xD9, 127], [0xDA, 127], [0xDE, 127],
 ]);
 

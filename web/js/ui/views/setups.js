@@ -1,5 +1,5 @@
 /** Setups: the unit's eight slots. Names and files are the page's own: the unit stores no names. @module ui/views/setups */
-import { DUO_PROGRAM, KITS, NO_FEATURES, PROGRAMS, USER_PROGRAM, curves, fmtHz, kitOf, paramById } from '../../params.js';
+import { DUO_PROGRAM, EMPTY_PATTERN, KITS, NO_FEATURES, PROGRAMS, USER_PROGRAM, curves, fmtHz, kitOf, paramById } from '../../params.js';
 import { SETUP_LENGTH, SLOTS, parseSetup, tooNew } from '../../setup.js';
 import { badge } from '../status.js';
 import { confirmDialog, download, fileName, fill, h, openButton, toast } from '../dom.js';
@@ -53,7 +53,7 @@ const names = {
 function contents({ program, values: v }, app) {
   const p = PROGRAMS[program];
   const says = (id) => paramById(id).format(v[id]);
-  const pattern = (random, builtIn) => (v[random] ? `random #${v[random]}` : `built-in ${v[builtIn]}`);
+  const pattern = (random, builtIn) => (v[random] ? `random #${v[random]}` : v[builtIn] === EMPTY_PATTERN ? 'empty' : `built-in ${v[builtIn]}`);
   const lfos = [1, 2].filter((n) => v[`lfo${n}Depth`]).map((n) => `${n}: ${says(`lfo${n}Target`).toLowerCase()}`);
   return /** @type {[string, string][]} */ ([
     ['Program', program === USER_PROGRAM ? `5: ${app.unit?.stored ? `${app.programName(program)}, as it is stored` : 'none is stored, so program 0 comes instead'}` : `${program}: ${p.bass ? p.name.replace(/ \+ 606$/, '') : p.name}`],

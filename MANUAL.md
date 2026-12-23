@@ -203,8 +203,8 @@ In the order EDIT B goes through them. The default is the value with no setup in
 | `So` | second oscillator: level on OUT R | 0-127 | 26 | 0 | CC 92 |
 | `SF` | second oscillator: level into the filter | 0-127 | 0 | 0 | CC 95 |
 | `Pr` | program | 0-10; 5 is passed over when no program of your own is stored | 0 | all | Program Change |
-| `bP` | bass pattern; in program 6 the 808 kit's drum pattern | 0-7 | 0 | 0 1 3 6 | CC 102 |
-| `dP` | drum pattern | 0-7 | 0 | 1 2 3 4 6 | CC 103 |
+| `bP` | bass pattern, 8 = empty; in program 6 the 808 kit's drum pattern | 0-8 | 0 | 0 1 3 6 | CC 102 |
+| `dP` | drum pattern, 8 = empty | 0-8 | 0 | 1 2 3 4 6 | CC 103 |
 | `bo` | drum box of programs 1 and 3: 0 = 606, 1 = 808 | 0-1 | 0 | 1 3 | CC 119 |
 | `dS` | delay tied to the tempo, 0 = free | 0-8 | 0 | 0 | CC 114 |
 | `tE` | tempo in BPM | 60-199 | 125 | all | CC 105 |
@@ -513,8 +513,8 @@ drum programs 2 and 4 the bass is silent. [Program 6](#two-kits-program-6) plays
 |---|---|---|
 | start and stop | IN/OUT | CC 104 (64 and up starts, below stops), or MIDI Start, Stop, Continue |
 | set the tempo | `tE` | CC 105, or MIDI clock |
-| choose a bass pattern | `bP` | CC 102, 0-7 |
-| choose a drum pattern | `dP` | CC 103, 0-7 |
+| choose a bass pattern | `bP` | CC 102, 0-7, 8 = [empty](#the-empty-pattern) |
+| choose a drum pattern | `dP` | CC 103, 0-7, 8 = [empty](#the-empty-pattern) |
 | get a random bass pattern | EFFECT | CC 115, 1-127 |
 | get a random drum pattern | VARIATION | CC 116, 1-127 |
 | transpose the bass | | hold a key: A1 (33) is no change, A2 (45) an octave up |
@@ -523,7 +523,7 @@ drum programs 2 and 4 the bass is silent. [Program 6](#two-kits-program-6) plays
 - IN/OUT, CC 104 and MIDI Start always begin at step 1.
 - A new pattern takes effect from the next step and keeps the place in the bar.
 - While the sequencer runs, keys on the 303's channel transpose the bass instead of playing. The last key pressed counts,
-  until you release it. Notes on the drum channel play along as usual.
+  until you release it. Notes on the drum channel play along as usual. With the empty bass pattern the keys play.
 
 ### Bass patterns
 
@@ -556,6 +556,14 @@ accented.
 | 6 | Kc | - | Kc | - | Sc | - | c | - | c | - | Kc | K | Sc | - | c | - |
 | 7 | Ko | - | o | - | KSo | - | o | S | Ko | S | o | - | KSo | - | KSo | S |
 
+### The empty pattern
+
+Pattern 8, on `bP` and `dP`, has no notes. The bass and the drums each have it, so one can play without the other.
+
+With both empty the unit ignores a sequencer that sends MIDI Start: its own sequencer runs without a sound, the delay and the LFOs
+still follow the clock, and keys on the 303's channel play notes as if it were stopped. To have it so from power-on, choose 8 on both
+pages and save setup 0: STORE, STORE.
+
 ### Random patterns
 
 A number from 1 to 127 always gives the same pattern, so one you like can be called up again by CC 115 or 116, and setups
@@ -563,7 +571,8 @@ keep it.
 
 - Bass patterns use A minor pentatonic around A1, with rests, accents and slides, and start with an accented A1.
 - Drum patterns have a kick on step 1, kicks mostly on the beats, snares mostly on steps 5 and 13, and hats.
-- CC 115 or 116 at 0, any CC 102 or 103, or a wheel step on `bP` or `dP` goes back to the built-in patterns.
+- CC 115 or 116 at 0, any CC 102 or 103, or a wheel step on `bP` or `dP` goes back to the built-in patterns. (At 0 they leave
+  the [empty pattern](#the-empty-pattern) as it is.)
 
 ### Tempo and clock
 
@@ -579,7 +588,8 @@ keep it.
   the first clock. Without a clock it plays at once.
 - **MIDI Start**: step 1 plays on the first clock after it. **Continue** goes on from where the sequencer stopped. If no
   clock follows within a quarter of a second, the internal tempo is used. **Stop** stops.
-- Clock, Start, Stop and Continue are followed whatever the MIDI channels are. There is no switch to ignore them.
+- Clock, Start, Stop and Continue are followed whatever the MIDI channels are. To play nothing at a Start, choose the
+  [empty pattern](#the-empty-pattern).
 
 ## Setups
 
@@ -794,8 +804,8 @@ Settings are remembered even in programs that do not use them, except CC 87 and 
 | 94 | Second oscillator: detune | 14-114 = -50 to +50 cents, 64 = 0; outside that the end value | 64 | 0 | `Sd` |
 | 95 | Second oscillator: level into the filter | 0 off | 0 | 0 | `SF` |
 | 96-101 | nothing | | | | |
-| 102 | Bass pattern; in program 6 the 808's drum pattern | 0-7; higher values start over at 8 | 0 | 0 1 3 6 | `bP` |
-| 103 | Drum pattern | 0-7; higher values start over at 8 | 0 | 1 2 3 4 6 | `dP` |
+| 102 | Bass pattern; in program 6 the 808's drum pattern | 0-7; 8 is empty; from 9 they start over (9 = 1, 16 = 0) | 0 | 0 1 3 6 | `bP` |
+| 103 | Drum pattern | 0-7; 8 is empty; from 9 they start over (9 = 1, 16 = 0) | 0 | 1 2 3 4 6 | `dP` |
 | 104 | Sequencer start / stop | 64-127 start from step 1, 0-63 stop | stopped | all | IN/OUT |
 | 105 | Tempo | 60 to 240 BPM | 46 (125 BPM) | all | `tE` |
 | 106 | LFO 1 shape | [table](#lfos) | 0 | all | |
@@ -899,7 +909,7 @@ Reply (`op+40` is the op plus 40 hex):
 
 | Op | Request arguments | Reply | Does |
 |---|---|---|---|
-| 00 ping | | `40 03 03 04 0F` | version 3.03; the fourth byte is the build number, the last one [what it has](#what-the-firmware-has) |
+| 00 ping | | `40 03 03 05 0F` | version 3.03; the fourth byte is the build number, the last one [what it has](#what-the-firmware-has) |
 | 01 peek | `sp a0 a1 a2 n` | `41 sp a0 a1 a2 n`, then 2n nibbles, high one first | reads n bytes, up to 40 hex (64) |
 | 02 poke | `sp a0 a1 a2 hi d0..d3` | `42 sp a0 a1 a2 sum` | writes 1-4 bytes. `sum` = sum of the bytes read back, low 7 bits |
 | 03 call | `a0 a1 a2 hi A B` | `43 hi A B` | calls the 8051 code at the address with registers A and B, and returns them |
@@ -925,7 +935,7 @@ Examples:
 
 | Message | Does |
 |---|---|
-| `F0 00 20 32 7F 07 48 00 F7` | ping. The reply on channel 1: `F0 00 20 32 00 07 08 40 03 03 04 0F F7` |
+| `F0 00 20 32 7F 07 48 00 F7` | ping. The reply on channel 1: `F0 00 20 32 00 07 08 40 03 03 05 0F F7` |
 | `F0 00 20 32 7F 07 48 01 02 68 07 00 04 F7` | reads the four settings bytes at EEPROM 0x3E8 |
 | `F0 00 20 32 7F 07 48 02 02 68 07 00 00 01 F7` | sets the 303's MIDI channel to 1 |
 

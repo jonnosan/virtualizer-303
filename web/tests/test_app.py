@@ -352,6 +352,13 @@ def test_sequencer(page):
     page.click('.pattern.bass [data-pattern="0"]')
     until(page, 'virtualizer.sound.values.bassRandom === 0')
     assert page.locator('.pattern.bass [data-pattern="0"][aria-checked=true]').count() == 1
+    page.click('.pattern.drum [data-pattern="8"]')                              # the empty ones: a start plays nothing, and keys play
+    page.click('.pattern.bass [data-pattern="8"]')
+    until(page, 'virtualizer.sound.values.bassPattern === 8 && virtualizer.sound.values.drumPattern === 8')
+    until(page, "document.querySelector('.transport').textContent.includes('keys play as when')")
+    assert page.locator('.steps.drum .hit-cell.on').count() == 0 and page.locator('.pattern [data-pattern="8"][aria-checked=true]').count() == 2
+    page.click('.pattern.bass [data-pattern="0"]')
+    until(page, 'virtualizer.sound.values.bassPattern === 0')
     page.locator('.pattern.bass [data-pattern="0"]').blur()
     page.keyboard.down('a')
     until(page, "document.querySelector('.transport').textContent.includes('Transposed by +3')")
@@ -1068,7 +1075,7 @@ def test_focus(page):
     page.locator('.pattern.bass [data-pattern="0"]').focus()
     page.keyboard.press('ArrowLeft')
     page.keyboard.press('Space')
-    until(page, 'virtualizer.sound.values.bassPattern === 7')
+    until(page, 'virtualizer.sound.values.bassPattern === 8')
     # a number field on Enter, a menu after the mouse: the keys play again
     record(page)
     page.locator('.pattern.bass .number').click()

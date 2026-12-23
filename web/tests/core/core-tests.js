@@ -75,7 +75,7 @@ tests['wire: the replies of the running firmware'] = () => {
     }
   }
   const p = wire.parse(unhex(V.replies[0].reply));
-  same([p.version, p.build, P.featuresOf(p.flags)], ['3.03', 4, { user: true, clap: true, box: true, duo: true, calm: true }], 'ping');
+  same([p.version, p.build, P.featuresOf(p.flags)], ['3.03', 5, { user: true, clap: true, box: true, duo: true, calm: true }], 'ping');
   same(new TextDecoder().decode(wire.parse(unhex(V.replies[1].reply)).data), `${V.id} `, 'the ID string');
   return `${V.replies.length} replies`;
 };
@@ -205,6 +205,10 @@ tests['params: RAM addresses and what the bytes mean'] = () => {
     const sweep = bytes[p.addr];
     ok(sweep, `${p.id}: RAM ${p.addr?.toString(16)} does not follow; ${Object.keys(bytes)} do`);
     for (let v = 0; v < 128; v++) {
+      if (v === P.EMPTY_PATTERN && /Pattern$/.test(p.id)) { // it stands in the random pattern's byte
+        same(P.valuesFromRam((addr) => bytes[addr]?.[v], '606')[p.id], v, `${p.id}: the empty one`);
+        continue;
+      }
       const back = p.fromRam(sweep[v]);
       same(sweep[back], sweep[v], `${p.id}: value ${v}, byte ${sweep[v]}, read as ${back}`);
       same(p.format(back), p.format(v), `${p.id}: ${v} read back as ${back}`);
@@ -317,8 +321,8 @@ tests['params: notes of the kits'] = () => {
 tests['params: patterns, built-in and random'] = () => {
   const step = ([note, flags]) => (note ? { note, name: P.noteName(note), accent: !!(flags & 1), slide: !!(flags & 2) } : null);
   const drums = (m) => ({ kick: !!(m & 1), snare: !!(m & 2), closed: !!(m & 4), open: !!(m & 8), clap: !!(m & 16) });
-  same(P.BASS_PATTERNS, V.patterns.bass.map((p) => p.map(step)), 'bass');
-  same(P.DRUM_PATTERNS, V.patterns.drums.map((p) => p.map(drums)), 'drums');
+  same(P.BASS_PATTERNS.slice(0, 8), V.patterns.bass.map((p) => p.map(step)), 'bass');
+  same(P.DRUM_PATTERNS.slice(0, 8), V.patterns.drums.map((p) => p.map(drums)), 'drums');
   for (let n = 1; n < 128; n++) {
     same(P.randomBass(n), V.patterns.randomBass[n - 1].map(step), `random bass ${n}`);
     same(P.randomDrums(n), V.patterns.randomDrums[n - 1].map(drums), `random drums ${n}`);
@@ -949,7 +953,7 @@ async function demo() {
 tests['firmware: sound, keys, wheel and display'] = async () => {
   const unit = await demo();
   const sound = await unit.readSound();
-  same([unit.firmware.version, unit.firmware.build, unit.features, sound.program, sound.running], ['3.03', 4, FULL, 0, false], 'hello');
+  same([unit.firmware.version, unit.firmware.build, unit.features, sound.program, sound.running], ['3.03', 5, FULL, 0, false], 'hello');
   for (const p of P.paramsFor(0)) if (p.default !== null && p.addr) same(sound.values[p.id], p.default, p.id);
   same((await unit.readDisplay()).text, '--', 'idle');
   for (const [id, v] of [['cutoff', 100], ['osc2Semitones', 71], ['lfo1Speed', 99], ['delaySync', 72], ['fxMode', 127], ['bassRandom', 5]]) unit.set(id, v);

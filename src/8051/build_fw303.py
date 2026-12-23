@@ -118,8 +118,8 @@ PAGES = [
     Page('So', 11, 127, False, 'second oscillator level on OUT R', True),
     Page('SF', 12, 127, False, 'second oscillator level into the filter', True),
     Page('Pr', 0, 10, False, 'program: 0 303, 1 303-lite saw + 606, 2 808, 3 303-lite square + 606, 4 max 606, 5 stored, 6 808 + 606, 7 = 1 and 8 = 3 with the 808, 9 = 0 in FX mode, 10 = 0 as a gate for the input', True),
-    Page('bP', 1, 7, False, 'bass pattern', True, marks=True),
-    Page('dP', 2, 7, False, 'drum pattern', True, marks=True),
+    Page('bP', 1, 8, False, 'bass pattern', True, marks=True),
+    Page('dP', 2, 8, False, 'drum pattern', True, marks=True),
     Page('bo', 13, 1, False, 'the drum box of programs 1 and 3: 0 606, 1 808', True),
     Page('dS', 3, 8, False, 'delay sync, 0 = free', True),
     Page('tE', 4, 199, False, 'tempo, BPM', True),
@@ -315,7 +315,7 @@ def curve_code(c: int) -> int:
 # drum knobs and pans (most live in the DSP only), FX mode, running, held notes.
 SOUND = [(0x79, 6), (0x7A, 1), (0x7B, 48), (0x7C, 100), (0x7D, 127), (0x7E, 127),      # PROG, the second oscillator
          (0x7F, 127), *((0x24 + i, 127) for i in range(17)),                           # INLEV; VALS, DLVL
-         (0xC4, 127), (0xC5, 127), (0xC6, 8), (0x12, 200), (0x0A, 0x70), (0x0B, 0xF0),  # BSEED DSEED DSYNC STEPMS SEQSP SEQF
+         (0xC4, 128), (0xC5, 128), (0xC6, 8), (0x12, 200), (0x0A, 0x70), (0x0B, 0xF0),  # BSEED DSEED DSYNC STEPMS SEQSP SEQF
          (0xD1, 0xD4), (0xD2, 127), (0xD3, 127), (0xD7, 127),                          # LFO 1: target and shape, rate, depth, base
          (0xD8, 0xD4), (0xD9, 127), (0xDA, 127), (0xDE, 127)]                          # LFO 2
 SLOT_SIZE, SLOT_MARK, SLOT_SUM0 = 48, 0xD5, 0x5A

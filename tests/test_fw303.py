@@ -141,7 +141,7 @@ def test_image_layout(built):
     assert end < 0x8000                                                          # the whole 32 KB
     assert set(plain[end:]) == {0xFF}
     assert plain[0] == 0x02 and plain[1] << 8 | plain[2] == sym['reset']      # LJMP reset
-    assert plain[0x30:0x44] == b'DSP1000P fw 3.03 b4 '
+    assert plain[0x30:0x44] == b'DSP1000P fw 3.03 b5 '
 
 
 # ---- start-up -----------------------------------
@@ -184,15 +184,15 @@ def test_boot57_on_the_dsp_sim():
 
 def test_ping_is_303(image):
     body = ask(boot(image), mon.ping())
-    assert body == bytes([0x40, 3, 3, 4, 15])         # flags: safe program 5 and upload, clap, kit choice, program 6
-    assert mon.parse(body) == {'version': '3.3.4', 'flags': 15}
+    assert body == bytes([0x40, 3, 3, 5, 15])         # flags: safe program 5 and upload, clap, kit choice, program 6
+    assert mon.parse(body) == {'version': '3.3.5', 'flags': 15}
 
 
 def test_reply_frame(image):
     b = boot(image)
     b.midi_in(mon.ping())
     b.run_ms(150)
-    assert b.take_tx() == bytes.fromhex('F0 00 20 32 00 07 08 40 03 03 04 0F F7')
+    assert b.take_tx() == bytes.fromhex('F0 00 20 32 00 07 08 40 03 03 05 0F F7')
 
 
 def test_a_program_load_from_eeprom(image):

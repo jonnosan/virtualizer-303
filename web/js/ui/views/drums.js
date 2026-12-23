@@ -158,7 +158,7 @@ function lane(app, scope, p) {
  *  @param {boolean} [left] the one program 6 plays on its 808 */
 export function drumSteps(app, left = false) {
   const n = app.value(left ? 'bassRandom' : 'drumRandom');
-  const steps = n ? randomDrums(n) : DRUM_PATTERNS[app.value(left ? 'bassPattern' : 'drumPattern') & 7];
+  const steps = n ? randomDrums(n) : DRUM_PATTERNS[app.value(left ? 'bassPattern' : 'drumPattern')];
   return app.kit === 'max606' ? steps : steps.map((x) => ({ ...x, clap: false }));
 }
 

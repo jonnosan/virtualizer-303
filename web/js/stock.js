@@ -77,11 +77,11 @@ export const isDemoDump = (dump) => String.fromCharCode(...unpack(dump).slice(0,
 
 /** The files to burn, as INSTALL.md names them: size, the sum of all bytes as programmers show it, SHA-256. */
 export const IMAGES = Object.freeze([
-  { chip: '27C512 or W27C512', name: 'dsp1000p-303-3.03-27c512.bin', copies: 2, sum: '00643160', sha256: '986de70c9166796d807681c299c9e9c01e2b14899aa3d9b8edaf116145e1589c' },
-  { chip: '27C256 (not tried on a unit)', name: 'dsp1000p-303-3.03-27c256.bin', copies: 1, sum: '003218B0', sha256: '690b7351b89620dcd6b34574f051dcc50068a865bc4ec0467d396704163338a2' },
+  { chip: '27C512 or W27C512', name: 'dsp1000p-303-3.03-27c512.bin', copies: 2, sum: '0063C14E', sha256: '4dc6475bd4301b8ebdfdb27ad8c332fbb49814d043bb2f5cdba94b07a9a4bc21' },
+  { chip: '27C256 (not tried on a unit)', name: 'dsp1000p-303-3.03-27c256.bin', copies: 1, sum: '0031E0A7', sha256: 'b84f9379b4d34b33d237cb58746c8da765cb58a9d602f1023fe000437c18e1a6' },
 ]);
 /** The build these files are. */
-export const IMAGE_BUILD = 4;
+export const IMAGE_BUILD = 5;
 
 /** A file for the chip from the image as the unit's processor sees it, which the demo unit runs: the board crosses two data lines.
  *  @param {Uint8Array} plain @param {number} copies */

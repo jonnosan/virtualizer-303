@@ -72,7 +72,7 @@
 ;                                                  Answered whatever the MIDI channel setting (even off).
 ;   reply    F0 00 20 32 ch 07 08 op|40 ... F7    ch = channel - 1, low nibble. 7F op = refused (unknown op, too few
 ;                                                  arguments, or arguments out of range)
-;   00 ping                          -> 40 03 03 04 0F          version 3.3, build 4, flags: bit 0 program 5 and ops 09-0B, with writes
+;   00 ping                          -> 40 03 03 05 0F          version 3.3, build 5, flags: bit 0 program 5 and ops 09-0B, with writes
 ;                                                               that never get stuck; bit 1 the max 606's clap; bit 2 the kit choice;
 ;                                                               bit 3 program 6 and Program Changes 7-10
 ;                                                               (0 in earlier builds named b3)
@@ -194,7 +194,7 @@
 ;   | 7F        | INLEV               | the live input's level (CC 87)                                            |
 ;   | 80-BF     | RX ring             | 64 bytes, filled by the UART ISR                                          |
 ;   | C0-C3     | TX ring             | 4 bytes, drained by the UART ISR                                          |
-;   | C4-C7     | BSEED DSEED DSYNC TRANS | random pattern numbers, delay sync, the transposing key               |
+;   | C4-C7     | BSEED DSEED DSYNC TRANS | random pattern numbers (0x80: empty), delay sync, the transposing key |
 ;   | C8-CB     | KNOBS               | the drum knobs that act on the next hit (CC 30, 52, 53, 54). C8 also      |
 ;   |           | / RM_CA             | / the pointer CA while a program that is not built in is loaded           |
 ;   |           |                     | CA (CC 53) in program 0: GATED, 0 = the notes gate the live input         |
@@ -235,7 +235,7 @@
 
 VMAJOR  = 3
 VMINOR  = 3
-VBUILD  = 4
+VBUILD  = 5
 
 ; ---- board -------------------------------------------------------------------------------------------------------
 DSP_ST  = 0x00                          ; XDATA low bytes (P2 = 0x80)
@@ -372,7 +372,8 @@ INLEV   = 0x7F                          ; the live input's level 0-127 (CC 87)
 RXRING  = 0x80                          ; 64 bytes
 RX_GAP  = 0xF4                          ; in the ring: bytes were lost here (undefined in MIDI: the parser takes it as system common)
 TXRING  = 0xC0                          ; 4 bytes
-BSEED   = 0xC4                          ; random bass pattern number, 0 = the built-in one (0xC4-0xC7, 0xCE, 0xCF: INDIRECT)
+BSEED   = 0xC4                          ; random bass pattern number, 0 = the built-in one, PAT_NONE = the empty one (0xC4-0xC7, 0xCE, 0xCF: INDIRECT)
+PAT_NONE = 0x80                         ; ... pattern 8 of CC 102 / 103: no notes, and keys play as when the sequencer is stopped
 DSEED   = 0xC5                          ; the same for the drums
 DSYNC   = 0xC6                          ; delay tied to tempo: 0 = free, 1-8 = SYNCK
 TRANS   = 0xC7                          ; the key held while the sequencer runs (it transposes), 0 = none
@@ -422,13 +423,13 @@ SF_RUN  = 0x01
                                         ; (SEQF bits 4-6: the drum pattern; the program is PROG)
 SF_KITD = 0x08                          ; the small kit's settings in the DSP are the 808's (kit_sync)
 SF_KIT  = 0x80                          ; the kit wanted in programs 1 and 3: 0 606, 1 808
-CC_DRUM = 103                           ; drum pattern, 0-7
+CC_DRUM = 103                           ; drum pattern, 0-7, 8 = empty
 SF_SLIDE = 0x02                         ; the step that sounds slides into the next one (no gate off)
 SF_OWN  = 0x04                          ; the open gate is the sequencer's (a MIDI note's is left alone)
 EV_STEP = 0x01
 EV_OFF  = 0x02                          ; half a step: the gate closes
 EV_STOP = 0x04
-CC_PAT  = 102                           ; bass pattern, 0-7
+CC_PAT  = 102                           ; bass pattern, 0-7, 8 = empty
 CC_RUN  = 104                           ; >= 64 starts from step 1, below stops
 CC_TEMPO = 105                          ; internal tempo (STEPTAB)
 EXT_AGE = 250                           ; a MIDI clock within this many ms: the external clock drives, not the internal
@@ -522,7 +523,7 @@ J_PANEL = 0x08                          ; JOB / JREQ bit 3: asked for at the pan
         .org    0x002B
         ljmp    tick_isr                ; Timer2: the 1 ms tick
         .org    0x0030
-        .ascii  "DSP1000P fw 3.03 b4 "      ; for whoever reads the chip
+        .ascii  "DSP1000P fw 3.03 b5 "      ; for whoever reads the chip
 
 ; =====================================================================================================================
 ; reset
@@ -1172,7 +1173,7 @@ ui_wheel:
         mov     a,r5
         sjmp    22$
 21$:    clr     a
-22$:    anl     a,#0x07
+22$:    anl     a,#0x0F
 23$:    xch     a,r6                    ; R6 = the value, A = n
         jb      acc.7,3$
         mov     a,r6
@@ -1438,6 +1439,7 @@ led_poll:
 1$:     mov     r0,#BSEED
         mov     a,@r0
         jz      2$
+        jb      acc.7,2$                ; (the empty one)
         mov     a,#PAGE_BP
         lcall   page_vis                ; (a program with the bass)
         jz      2$
@@ -1447,6 +1449,7 @@ led_poll:
 2$:     mov     r0,#DSEED
         mov     a,@r0
         jz      3$
+        jb      acc.7,3$
         lcall   is_p0
         jz      3$                      ; (programs 0 and 5 have no drums)
         mov     a,r6
@@ -2561,8 +2564,14 @@ cc:     mov     a,CCMODE
 key_on: mov     a,SEQF
         jb      acc.0,1$
         ljmp    note_on
-1$:     mov     r0,#TRANS
-        mov     @r0,D1
+1$:     mov     r0,#BSEED
+        mov     a,@r0
+        mov     r0,#TRANS
+        jnb     acc.7,2$
+        mov     @r0,#0                  ; (TRANS, below)
+        lcall   seq_off                 ; the empty pattern: the player's note, and not tied to one of the sequencer's
+        ljmp    note_on
+2$:     mov     @r0,D1
         ret
 key_off:
         mov     r0,#TRANS
@@ -2735,15 +2744,18 @@ dsync_set:
 8$:     ret
 cc_115: dec     a
         jnz     3$
-        mov     r0,#BSEED               ; 115: the pattern of that number, 0 = built in
-        mov     a,D2
-        mov     @r0,a
+        mov     r0,#BSEED               ; 115: the pattern of that number, 0 = built in (the empty one stays: controllers sent
+31$:    mov     a,D2                    ; again in the order of their numbers must not end it)
+        jnz     32$
+        mov     a,@r0
+        jb      acc.7,9$
+        clr     a
+32$:    mov     @r0,a
         ret
 3$:     dec     a
         jnz     4$
         mov     r0,#DSEED
-        mov     a,D2
-        mov     @r0,a
+        sjmp    31$
 9$:     ret
 4$:     dec     a
         mov     b,#J_SAVE               ; 117 save
@@ -3128,7 +3140,10 @@ virt_get:
 14$:    swap    a
         anl     a,#0x07
         ret
-13$:    orl     a,#0x80                 ; a random pattern: its number, marked
+13$:    cjne    a,#PAT_NONE,20$
+        mov     a,#8
+        ret
+20$:    orl     a,#0x80                 ; a random pattern: its number, marked
         ret
 3$:     dec     a
         jnz     4$
@@ -4155,6 +4170,8 @@ seq_step:
         mov     r0,#BSEED
         mov     a,@r0
         jz      60$
+        mov     r4,#0
+        jb      acc.7,61$               ; the empty pattern
         lcall   gen_bass                ; r4 = note, r5 = flags
         sjmp    61$
 60$:    mov     a,SEQSP
@@ -4212,7 +4229,9 @@ seq_cc_pat:
         mov     r0,#BSEED
         mov     @r0,#0
         mov     a,D2
-        anl     a,#0x07
+        cjne    a,#8,1$
+        mov     @r0,#PAT_NONE
+1$:     anl     a,#0x07
         swap    a
         mov     r2,a
         mov     a,r2
@@ -4223,7 +4242,9 @@ seq_cc_drum:
         mov     r0,#DSEED
         mov     @r0,#0
         mov     a,D2
-        anl     a,#0x07
+        cjne    a,#8,1$
+        mov     @r0,#PAT_NONE
+1$:     anl     a,#0x07
         swap    a
         mov     r2,a
         mov     a,r2
@@ -4655,6 +4676,7 @@ seq_mask:
         mov     r2,a
         mov     a,@r0
         jz      1$
+        jb      acc.7,9$                ; the empty pattern
         lcall   gen_drums
         jz      9$
         ljmp    drum_hits

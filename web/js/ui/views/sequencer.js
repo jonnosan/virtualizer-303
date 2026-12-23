@@ -1,5 +1,5 @@
 /** Sequencer: transport, the patterns as 16 steps, where it is. @module ui/views/sequencer */
-import { BASS_PATTERNS, DRUM_PATTERNS, DUO_PROGRAM, KITS, PROGRAMS, noteName, paramById, randomBass } from '../../params.js';
+import { BASS_PATTERNS, DRUM_PATTERNS, DUO_PROGRAM, EMPTY_PATTERN, KITS, PROGRAMS, noteName, paramById, randomBass } from '../../params.js';
 import { choices, control } from '../controls.js';
 import { Keyboard } from '../keyboard.js';
 import { badge } from '../status.js';
@@ -75,6 +75,7 @@ export function build(app, scope) {
     const key = app.sound?.transpose ?? 0;
     const by = key - ROOT;
     say(transpose, !PROGRAMS[app.program].bass ? 'This program plays drums only.'
+      : app.value('bassPattern') === EMPTY_PATTERN && !app.value('bassRandom') ? 'The bass pattern is empty: keys play as when the sequencer is stopped.'
       : key ? `Transposed by ${by > 0 ? '+' : ''}${by} semitones (${noteName(key)} held).`
         : 'Hold a key on the 303\'s channel to transpose: A1 is as written, A2 an octave up.');
   });
@@ -92,8 +93,8 @@ export function build(app, scope) {
       if (id === builtIn && app.value(random)) app.touched.set(random, { value: 0, at: performance.now() });
       app.set(id, v);
     };
-    const buttons = thumbs.map((t, i) => h('button', { type: 'button', class: 'thumb', 'aria-label': `${noun} pattern ${i}`, 'data-pattern': i,
-      onclick: () => choose(builtIn, i) }, h('b', {}, String(i)), t));
+    const buttons = thumbs.map((t, i) => h('button', { type: 'button', class: 'thumb', 'aria-label': `${noun} pattern ${i}${i === EMPTY_PATTERN ? ', empty' : ''}`, 'data-pattern': i,
+      onclick: () => choose(builtIn, i) }, h('b', {}, i === EMPTY_PATTERN ? `${i} empty` : String(i)), t));
     const number = h('input', { type: 'number', min: 1, max: 127, class: 'number', 'aria-label': `Number of the random ${noun.toLowerCase()} pattern`, placeholder: '1-127',
       onkeydown: (e) => { if (e.key === 'Enter') number.blur(); }, // and the computer's keys play again
       onchange: () => {
@@ -122,7 +123,7 @@ export function build(app, scope) {
       const kit = app.program === DUO_PROGRAM ? (part === 'drum' ? ', OUT R' : ', OUT L')
         : part === 'drum' && app.features.box && (app.kit === '606' || app.kit === '808s') ? `, ${KITS[app.kit]}` : '';
       say(name, app.program !== DUO_PROGRAM ? title : part === 'drum' ? '606 drums' : '808 drums');
-      say(now, (n ? `random #${n}` : `built-in ${app.value(builtIn)}`) + kit);
+      say(now, (n ? `random #${n}` : app.value(builtIn) === EMPTY_PATTERN ? 'empty' : `built-in ${app.value(builtIn)}`) + kit);
       say(why, !reason ? '' : silent ? `Silent here. ${reason}` : `It cannot be changed from here. ${reason}`);
       el.classList.toggle('off', silent);
       for (const b of all) b.disabled = !!reason;
@@ -157,7 +158,7 @@ export function build(app, scope) {
       return;
     }
     bassGrid.className = 'steps bass';
-    const steps = n ? randomBass(n) : BASS_PATTERNS[app.value('bassPattern') & 7];
+    const steps = n ? randomBass(n) : BASS_PATTERNS[app.value('bassPattern')];
     const key = spoken(steps);
     if (key === bassShown) return;
     bassShown = key;

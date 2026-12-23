@@ -431,4 +431,4 @@ def test_drum_floods(image, program, kind):
     if program in (1, 3):
         assert gone == 0
     b.take_tx()
-    assert ask(b, mon.ping()) == bytes([0x40, 3, 3, 4, 15])
+    assert ask(b, mon.ping()) == bytes([0x40, 3, 3, 5, 15])

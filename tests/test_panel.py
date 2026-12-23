@@ -121,7 +121,9 @@ def test_engine_l_and_the_pattern_pages(b):
     turn(b, 5)
     assert b.iram[SEQF] >> 4 & 7 == 5
     turn(b, 9, gap=20)
-    assert b.iram[SEQF] >> 4 & 7 == 7 and b.iram[SEQSP] >> 4 == 3
+    assert b.iram[0xC5] == 0x80 and b.iram[SEQSP] >> 4 == 3 # 8: the empty one
+    turn(b, -1)
+    assert b.iram[0xC5] == 0 and b.iram[SEQF] >> 4 & 7 == 7
 
 
 def test_tempo_page(b):

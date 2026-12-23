@@ -3,6 +3,8 @@
  * The tests hold all of it to the firmware (tests/core/make_vectors.py). What the builds of the firmware have or have not is in
  * FEATURES. @module params
  */
+import { EMPTY_PATTERN } from './patterns.js';
+
 export * from './patterns.js';
 
 /** The DSP's sample rate, Hz. */
@@ -281,7 +283,9 @@ const SOUND_303 = [
   ]),
 ];
 
-const pattern = (v) => String(v & 7);
+const pattern = (v) => (v === EMPTY_PATTERN ? `${v}, empty` : String(v & 7));
+/** The random patterns' byte in RAM when the empty pattern is chosen. */
+const RAM_EMPTY = 0x80;
 const random = (v) => (v ? `#${v}` : 'built-in');
 
 /** The tempo CC nearest to a 16th of that many ms. @param {number} ms */
@@ -292,12 +296,12 @@ const SEQUENCER = plain('Sequencer', [
     { programs: ALL, options: twoWay('Stopped', 'Running'), addr: 0x0B, fromRam: (b) => (b & 1 ? 127 : 0) }],
   [105, 'tempo', 'Tempo', 'tE', 46, (v) => `${(15000 / c.stepMs(v)).toFixed(1)} BPM`,
     'A MIDI clock at the unit takes over whenever it arrives.', { programs: ALL, addr: 0x12, fromRam: tempoCC }],
-  [102, 'bassPattern', 'Bass pattern', 'bP', 0, pattern, 'One of the eight built-in patterns; ends a random one.',
-    { programs: [...VOICE303, DUO_PROGRAM], max: 7, addr: 0x0A, fromRam: (b) => b >> 4 & 7 }],
+  [102, 'bassPattern', 'Bass pattern', 'bP', 0, pattern, 'One of the eight built-in patterns, or 8, the empty one; ends a random one.',
+    { programs: [...VOICE303, DUO_PROGRAM], max: EMPTY_PATTERN, addr: 0x0A, fromRam: (b) => b >> 4 & 7 }],
   [115, 'bassRandom', 'Random bass', null, 0, random, 'A numbered random pattern, 1-127; 0 goes back to the built-in one.',
     { programs: [...VOICE303, DUO_PROGRAM], addr: 0xC4 }],
-  [103, 'drumPattern', 'Drum pattern', 'dP', 0, pattern, 'One of the eight built-in patterns; ends a random one.',
-    { programs: DRUMS, max: 7, addr: 0x0B, fromRam: (b) => b >> 4 & 7 }],
+  [103, 'drumPattern', 'Drum pattern', 'dP', 0, pattern, 'One of the eight built-in patterns, or 8, the empty one; ends a random one.',
+    { programs: DRUMS, max: EMPTY_PATTERN, addr: 0x0B, fromRam: (b) => b >> 4 & 7 }],
   [116, 'drumRandom', 'Random drums', null, 0, random, 'A numbered random pattern, 1-127; 0 goes back to the built-in one.',
     { programs: DRUMS, addr: 0xC5 }],
   [119, 'drumBox', 'Kit', 'bo', 0, null, 'The four drums beside the 303. A change sets the drum controls back to 64.',
@@ -467,6 +471,9 @@ export function valuesFromRam(ram, kit, program = 0) {
     if (p.addr === null || (p.kit && !kitPlays(p.kit, kit, program))) continue;
     const b = ram(p.addr);
     if (b !== undefined) out[p.id] = p.fromRam(b);
+  }
+  for (const [random, builtIn] of [['bassRandom', 'bassPattern'], ['drumRandom', 'drumPattern']]) {
+    if (out[random] === RAM_EMPTY) Object.assign(out, { [random]: 0, [builtIn]: EMPTY_PATTERN });
   }
   return out;
 }
