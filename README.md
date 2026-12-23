@@ -10,6 +10,8 @@ Both halves are new code: the host program for the unit's 8051-family processor,
 its TI TMS57002 audio DSP. Seven words in each DSP program are the same as in the original firmware's, and a few short byte
 sequences in the host program come out the same: [SOURCE.md](SOURCE.md#what-follows-the-original-firmware) names them.
 
+**Video:** [The VP-303](https://www.youtube.com/watch?v=FY6WVmR5HzY), a demonstration.
+
 ## Features
 
 - **Ten programs**, and one of your own, chosen by Program Change or on the panel:
