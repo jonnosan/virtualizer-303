@@ -3,6 +3,7 @@ import { App } from './app.js';
 import { buildBar, buildNotices, buildWelcome } from './connect.js';
 import { buildPanel } from './panel.js';
 import { h } from './dom.js';
+import { footer } from './report.js';
 import { build as play } from './views/play.js';
 import { build as drums } from './views/drums.js';
 import { build as sequencer } from './views/sequencer.js';
@@ -26,6 +27,7 @@ const app = new App();
 buildBar(app, $('bar'));
 buildNotices(app, $('notices'));
 buildPanel(app, $('panel'));
+$('foot').append(...footer(app));
 const welcome = buildWelcome(app);
 
 let current = VIEWS[0][0];

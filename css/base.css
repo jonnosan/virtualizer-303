@@ -223,6 +223,10 @@ progress { width: 100%; height: 8px; margin-bottom: 12px; accent-color: var(--la
 .toast.on { opacity: 1; transform: translate(-50%, 0); }
 .toast.error { background: #ffb3a4; }
 
+.foot { padding: 14px var(--edge) 22px; color: var(--text-2); }
+.foot a, a.report { color: inherit; }
+.report { font-weight: 600; }
+
 .notices { display: grid; }
 .notice { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; padding: 8px var(--edge); border-bottom: 1px solid var(--line-soft); background: #2a281c; }
 .notice p { flex: 0 1 auto; max-width: 110ch; }

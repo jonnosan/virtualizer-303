@@ -1,6 +1,6 @@
 /** MIDI log: the last messages between the page and the unit, in hex and in words. @module ui/views/midi */
 import { hex } from '../../midilog.js';
-import { PAGE_VERSION } from '../status.js';
+import { about, reportLink } from '../report.js';
 import { h, say, toast } from '../dom.js';
 
 const two = (n, w = 2) => String(n).padStart(w, '0');
@@ -57,7 +57,7 @@ export function build(app) {
   const copy = h('button', { type: 'button', class: 'btn', onclick: async () => {
     try {
       await navigator.clipboard.writeText([
-        `virtualizer-303 editor, version ${PAGE_VERSION}; ${app.unit?.firmware ? `firmware ${app.unit.firmware.version} build ${app.unit.firmware.build}${app.demo ? ' (demo unit)' : ''}` : 'no unit connected'}; ${navigator.userAgent}`,
+        about(app).join('; '),
         ...(midi.hidden ? [`${midi.hidden} messages in bulk not shown`] : []), ...midi.entries.map((e) => cells(e).join('\t'))].join('\n'));
       toast(`${midi.entries.length} messages copied`);
     } catch {
@@ -66,7 +66,7 @@ export function build(app) {
   } }, 'Copy');
   const reads = h('input', { type: 'checkbox', onchange: () => { midi.bulk = reads.checked; } });
   const el = h('div', { class: 'view midi' }, h('section', { class: 'group' }, h('h3', {}, 'MIDI log', h('span', { class: 'group-why quiet' }, 'What this page sends and what the unit answers. The page does not hear what other devices send to the unit.')),
-    h('div', { class: 'midi-tools' }, pause, clear, copy, h('label', { class: 'midi-reads' }, reads, 'Show every message, also the page\'s own reads (many a second)'), size), hidden, box));
+    h('div', { class: 'midi-tools' }, pause, clear, copy, h('label', { class: 'midi-reads' }, reads, 'Show every message, also the page\'s own reads (many a second)'), size, reportLink(app)), hidden, box));
   return { el, show: (/** @type {boolean} */ on) => {
     visible = on;
     if (on) draw();

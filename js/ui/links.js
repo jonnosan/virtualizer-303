@@ -5,6 +5,9 @@ const FILES = `${REPO}/blob/main`;
 
 export const LINKS = Object.freeze({
   repo: REPO,
+  issues: `${REPO}/issues`,
+  source: `${FILES}/SOURCE.md`,
+  page: `${REPO}/tree/main/web`,
   firmware: `${REPO}/tree/main/firmware`,
   manual: `${FILES}/MANUAL.md`,
   install: `${FILES}/INSTALL.md`,
