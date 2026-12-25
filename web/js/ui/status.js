@@ -6,7 +6,7 @@
 import { h } from './dom.js';
 
 /** The version of this page. */
-export const PAGE_VERSION = '4 (23 December 2026)';
+export const PAGE_VERSION = '5 (26 December 2026)';
 
 /** A line for the start screen and Help about a firmware build that has not run on a real unit yet; '' = nothing to say. */
 export const BUILD_NOTE = '';
