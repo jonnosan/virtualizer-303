@@ -318,7 +318,7 @@ export class Unit extends EventTarget {
   /** The last request got its answer. */
   linked: boolean;
   /** Silent since the last answer: whoever answers next may be another unit or have another chip. Until a ping has said who it is
-     *  nothing else goes out. */
+   *  nothing else goes out. */
   _lost: boolean;
   /** flags: see featuresOf(). */
   firmware: Firmware | null;
