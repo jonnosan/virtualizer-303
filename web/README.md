@@ -14,13 +14,15 @@ files, and nothing is loaded from elsewhere. It needs Chrome or Edge on a comput
     npm run dev                      # at the address it prints
     npm run typecheck && npm test
     npm run build                    # into dist/
+    npm run walk                     # the built page in Chrome, held to the list of what every panel on the kit has (needs uv)
+    npm run test:browser             # its own browser tests
 
 Browsers give MIDI only to `https` addresses and to the computer itself. The built page works in any folder of a web server; opened as a file it does not,
 since browsers load modules only from a server.
 
-The page's own policy (the Content-Security-Policy, in `vite.config.ts`) keeps it from loading or sending anything elsewhere. The one thing it allows beyond the
-kit's own policy is reading files from its own address: the firmware's image and the example programs. The demo unit compiles its DSP programs while it runs; it
-does so in a worker, which a page's policy doesn't reach, so the page itself may not compile anything.
+The page's own policy (the Content-Security-Policy, in `vite.config.ts`) keeps it from loading or sending anything: it is the kit's, and a little stricter. The
+firmware's image, which the page needs for the files for the chip, and the example programs are parts of its own code. The demo unit reads the image from its address
+and compiles its DSP programs while it runs; it does so in a worker, which a page's policy doesn't reach, so the page itself may do neither.
 
 ## Publish it
 
@@ -28,7 +30,8 @@ does so in a worker, which a page's policy doesn't reach, so the page itself may
 stop or change the live page. Its first lines say how to start it by hand.
 
 These addresses stay as they are, since others link to them: `assets/firmware-3.03-plain.bin`, `assets/programs/`, `docs/dsp-program-format.md`, and the tabs `#play`,
-`#drums`, `#sequencer`, `#modulation`, `#setups`, `#lab`, `#midi`, `#install`, `#help`.
+`#drums`, `#sequencer`, `#modulation`, `#setups`, `#lab` (Sound code) and `#help`. `#midi` and `#install`, which had names of their own before version 6, lead to
+`#log` and `#firmware` (`src/addresses.ts`).
 
 ## Test it
 
@@ -93,18 +96,22 @@ Whatever has only run on the demo unit carries a small "untested" label in the p
 | `src/connection.ts` | the unit under the kit's Session: whether it answers, long jobs, other tabs. It adds no message |
 | `src/model.ts` | the page's state, without its looks: connection, values, sending controls at a bearable rate, long jobs |
 | `src/lab.ts`, `src/slots.ts`, `src/stockside.ts` | the jobs of the DSP lab; the eight setups; the unit with its original firmware |
+| `src/code.ts`, `src/fitting.ts` | what the Sound code tab knows (the kit's SoundCode on top of the lab: examples, the editor, what is asked first); the steps to a new chip and back |
 | `src/midilog.ts`, `src/stock.ts` | each message in words, for the kit's log; the original firmware: backup, files for the chip, a make-believe unit |
 | `src/params.ts`, `src/patterns.ts`, `src/setup.ts`, `src/stored.ts` | every control with its range and meaning, the kits, what each build can do; the patterns; the format of a setup, and of the stored program 5 |
 | `src/setupfiles.ts` | names and files of setups |
 | `src/demo/` | the demo unit: 8051, board and DSP, in a worker, and its sound |
 | `src/dsp/` | the DSP lab: program packages ([docs/dsp-program-format.md](docs/dsp-program-format.md)), upload, program 5 (`store.ts`), locks between tabs. The assembler and its checks are the kit's |
 | `src/claims.ts`, `src/links.ts`, `src/served.ts` | what was tried on a unit; addresses out of the page; files beside the page |
-| `src/main.tsx` | where the page begins |
+| `src/main.tsx`, `src/app.tsx`, `src/addresses.ts` | where the page begins; the kit's frame with this unit's tabs; the tabs' addresses |
+| `src/views/` | one file for each tab, and what they share: `controls.tsx` (knob, choice, menu, and the ones that belong to a control of the unit), `Keys.tsx` (the keyboard), `Front.tsx` (the unit's panel), `Notices.tsx`, `bits.tsx` |
+| `src/style.css` | this page's own look, on top of the kit's |
+| `checklist.json` | what the kit's walk can't know by itself, and the two rows that this page is excused from |
 
 Texts from files (setups, DSP programs) only ever become text nodes, never HTML.
 
 What the page keeps in the browser, under the same names and in the same form as before version 6: the MIDI ports chosen last, the names of setups, the demo unit's memory, and a backup of the
-unit's setups while a DSP program is being uploaded or is installed.
+unit's setups while a DSP program is being uploaded or is installed. New, and for one tab until it is closed: how far its owner has got on the Firmware tab.
 
 What the page never does, whatever happens on the line: it sends nothing but a ping before firmware 3.03 has answered, or
 after a silence until it has answered again; it does not

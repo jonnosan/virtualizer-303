@@ -1,7 +1,7 @@
 # DSP program packages
 
 A package is one JSON file with a program for the unit's audio DSP (a TI TMS57002), its starting values and its controls. The
-DSP lab reads it, checks it and runs it on a unit with firmware 3.03. The examples are in `assets/programs/`;
+web editor's Sound code tab (its DSP lab) reads it, checks it and runs it on a unit with firmware 3.03. The examples are in `assets/programs/`;
 `template.json` is the place to start.
 
 - [The file](#the-file)
@@ -239,7 +239,7 @@ channel is not off.
 ## Keeping it in the unit: program 5
 
 The unit can keep one program of your own. It is then program 5, and needs no computer: page `Pr`, Program Change 5
-(counted from 0) or a setup starts it. "Store in the unit" in the DSP lab puts it there, in about 10 seconds:
+(counted from 0) or a setup starts it. "Store in the unit" on the Sound code tab puts it there, in about 10 seconds:
 
 1. It reads what is in that place and keeps it in the browser's storage, to put it back if something goes wrong. If the cable or the page fails on
    the way, the page offers it the next time. It reads the setups too.
@@ -251,7 +251,7 @@ The unit can keep one program of your own. It is then program 5, and needs no co
 
 - **What it overwrites**: the program stored there before, and preset data of the original firmware (EEPROM 0x180 to 0x3E7). The setups are not
   touched. [INSTALL.md](https://github.com/jonnosan/virtualizer-303/blob/main/INSTALL.md) says how to save the unit's memory first.
-- **What is stored**: the instructions, the starting values and a name of 8 characters. If the program runs from the lab at that moment, its controls
+- **What is stored**: the instructions, the starting values and a name of 8 characters. If the program runs from that tab at that moment, its controls
   are stored as they stand. The controls themselves, notes and texts are not in the unit: keep the file.
 - **How large**: at most 200 instructions, and 600 bytes, with 3 for each instruction and 5 for each value that is not 0. It must have the two usual
   setup words. The page says how much a program takes. [MANUAL.md](https://github.com/jonnosan/virtualizer-303/blob/main/MANUAL.md#how-it-is-stored)

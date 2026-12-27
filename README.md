@@ -50,7 +50,7 @@ sequences in the host program come out the same: [SOURCE.md](SOURCE.md#what-foll
 [![The web editor: a copy of the unit's front panel, the programs, the sound controls and a keyboard](docs/web-editor.png)](https://vp303.jamtronix.com)
 
 **<https://vp303.jamtronix.com>** shows every control of the firmware on one page: the sound, the drum kits, the sequencer, the LFOs, the
-setups (also as files), a live copy of the front panel, a MIDI log, [installing the firmware](https://vp303.jamtronix.com/#install) and going back, and a lab for DSP programs of your own, which can also store one in the unit.
+setups (also as files), a live copy of the front panel, a MIDI log, [installing the firmware](https://vp303.jamtronix.com/#install) and going back, and a tab for DSP programs of your own, which can also store one in the unit.
 
 - **With the unit** it needs Chrome or Edge on a computer, and a MIDI interface connected in both directions: the page reads the
   unit over MIDI. Allow the page to use MIDI devices when the browser asks.
@@ -69,7 +69,7 @@ Its source is in [web/](web/), with a [README](web/README.md) of its own.
 | [SOURCE.md](SOURCE.md) | How the source is organised and how to build and test it |
 | [firmware/](firmware/) | The images to burn, with their checksums ([what was tested](#status)) |
 | [web/README.md](web/README.md) | The web editor: how to serve, test and change it |
-| [web/docs/dsp-program-format.md](web/docs/dsp-program-format.md) | The file format of the DSP programs that the web editor's lab loads |
+| [web/docs/dsp-program-format.md](web/docs/dsp-program-format.md) | The file format of the DSP programs that the web editor's Sound code tab loads |
 | [THIRD_PARTY.md](THIRD_PARTY.md) | Parts from other projects and their licences |
 | [DSP1000P background](https://github.com/jonnosan/jtx-undocumented-midi-details/tree/main/dsp1000p) | The unit's hardware, original firmware and undocumented MIDI |
 

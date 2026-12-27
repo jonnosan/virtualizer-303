@@ -64,7 +64,7 @@ export function contents({ program, values: v }: Setup, { features, user }: { fe
     p.kit && [program === DUO_PROGRAM ? '606 drums' : 'Drums', pattern('drumRandom', 'drumPattern')],
     p.bass && ['Filter', `${fmtHz(curves.cutoffHz(v.cutoff))}, res. ${says('resonance')}`],
     lfos.length > 0 && ['LFO', lfos.join(', ')],
-  ] as ([string, string] | false)[]).filter((x) => x !== false);
+  ] as ([string, string] | false | null)[]).filter((x) => !!x);
 }
 
 export interface FileSetup {

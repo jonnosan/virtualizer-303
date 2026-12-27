@@ -4,7 +4,7 @@
  */
 import { type Port, tellAll } from 'jtx-panel-kit/core/port';
 import { later } from 'jtx-panel-kit/core/timer';
-import { FIRMWARE_IMAGE, served } from './served';
+import { firmwareImage } from './served';
 import * as wire from './wire';
 
 const HEAD = [0xF0, 0x00, 0x20, 0x32];
@@ -100,9 +100,8 @@ export async function sha256(bytes: Uint8Array) {
 
 /** The file for a chip, checked. */
 export async function imageFile(image: typeof IMAGES[0]): Promise<Uint8Array> {
-  const r = await fetch(served(FIRMWARE_IMAGE));
-  if (!r.ok) throw new Error('The firmware could not be loaded from this site.');
-  const file = chipFile(new Uint8Array(await r.arrayBuffer()), image.copies);
+  const plain = await firmwareImage().catch(() => { throw new Error('The firmware could not be loaded from this site.'); });
+  const file = chipFile(plain, image.copies);
   if (await sha256(file) !== image.sha256) throw new Error('The firmware arrived damaged. Load the page again.');
   return file;
 }

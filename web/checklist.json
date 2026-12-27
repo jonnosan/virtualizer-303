@@ -1,0 +1,12 @@
+{
+  "unit": "tests/walkunit.ts#WalkUnit",
+  "port": "DSP1000P",
+  "hold": [
+    { "tab": "play", "key": "KeyD", "down": "^90", "up": "^80" },
+    { "tab": "play", "press": ".pk.white[data-note='36']", "down": "^9024", "up": "^8024" }
+  ],
+  "excused": {
+    "C18": "The page puts nothing into a unit over a cable: the firmware is in a chip that its owner burns in a programmer and fits by hand. There is no install that a pulled cable could break off.",
+    "C19": "For the same reason there is no install that runs: the steps on the Firmware tab are its owner's own work, and their ticks are kept over a reload."
+  }
+}

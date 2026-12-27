@@ -733,6 +733,11 @@ export class Model {
     this.changed();
   }
 
+  /** Show this value until the unit says its own: something that was just sent has this effect too. */
+  assume(id: string, value: number) {
+    this.touched.set(id, { value, at: now() });
+  }
+
   private sendControl(id: string, s: { last: number; timer: (() => void) | null; value: number }) {
     s.timer = null;
     s.last = now();
@@ -811,7 +816,7 @@ export class Model {
   setProgram(program: number) {
     return this.run(async () => {
       if (!this.unit || this.notNow()) return;
-      if (program === USER_PROGRAM && !this.unit.stored) return void this.say('The unit has no program of your own yet: store one in the DSP lab.', true);
+      if (program === USER_PROGRAM && !this.unit.stored) return void this.say('The unit has no program of your own yet: store one on the Sound code tab.', true);
       if (this.lab) {
         await this.alone((unit) => upload.returnToFirmware(unit, { ...this.labOptions, prog: PICKS.find((x) => x.number === program)?.program ?? program }), 'going back to the 303');
         if (program > DUO_PROGRAM) await this.unit.programChange(program);
@@ -853,7 +858,7 @@ export class Model {
   pressKey(name: string): Promise<void> {
     if (this.state !== 'on' || this.notNow()) return Promise.resolve();
     if (this.installed && name === 'STORE') {
-      this.say('A DSP program is installed where the setups are kept. Remove it in the DSP lab before you store a setup.', true);
+      this.say('A DSP program is installed where the setups are kept. Remove it on the Sound code tab before you store a setup.', true);
       return Promise.resolve();
     }
     return this.run(async () => {

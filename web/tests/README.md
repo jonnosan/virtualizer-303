@@ -1,7 +1,8 @@
 # Tests
 
     npm test                 # no browser, no device: about a minute
-    npm run test:browser     # the built page in headless Chrome (needs uv and Chrome)
+    npm run test:browser     # the built page in headless Chrome (needs uv and Chrome): about a quarter of an hour
+    npm run walk             # the same page, held to the kit's list of what every panel must have; `-- --shots FOLDER` for pictures
 
 No test touches a MIDI device. Where one needs a unit it uses the real firmware image on the demo unit's emulated board, on pretend time (`pretend.ts`): a minute of
 the unit's life takes well under a second, and every run is the same to the byte and to the millisecond. `cable.ts` puts such a unit behind a pretend MIDI
@@ -15,10 +16,13 @@ interface that can be unplugged and that can lose or delay messages.
 | `model.test.ts` | what the page does since version 6 and did not do before: an interface that goes and comes back, another port, a unit that is switched on later, a tab that nobody looks at |
 | `repo.test.ts` | nothing private in the repository; the README's claims; the images |
 | `workflow.test.ts` | who may publish what, and how `next` is put beside the live page |
-| `browser.py` | the built page: the demo unit in its worker with sound, under the content policy, in a sub-folder |
+| `code.test.ts` | the examples and the editor of the Sound code tab, the steps of the Firmware tab, old addresses |
+| `browser.py` | the built page: the demo unit in its worker, its sound measured (pitch and level of both outputs), under the content policy, in a sub-folder. With `OLD_PAGE` also how fast it is beside the old page |
+| `app.py` | the whole page, used as a person would on the demo unit: every tab and nearly every control, by mouse, finger and keyboard, jobs that break off, files. What the unit did is read from its memory. `python tests/app.py WORDS` runs the tests whose name has the words |
+| `walkunit.ts`, `../checklist.json` | the pretend unit for the kit's walk, and what the walk has to be told |
 | `golden/` | the page as it was before version 6 beside this one, see below |
 
-The three in `device/` are the tests of version 5, in its JavaScript, on the new modules.
+The three in `device/` are the tests of version 5, in its JavaScript, on the new modules. Most of `app.py` is version 5's `test_app.py`, on the new views.
 
 ## The golden tests
 

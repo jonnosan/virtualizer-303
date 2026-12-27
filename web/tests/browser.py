@@ -140,9 +140,10 @@ def main() -> int:
         two.wait_for_timeout(500)
         assert two.evaluate("localStorage.getItem('virtualizer-303.demo.eeprom')") == kept, 'the second tab wrote over the first one\'s'
         two.close()
-        page.click('#leave')
+        page.click('#disconnect')
         until(page, "virtualizer.model.state === 'none'")
         page.reload()
+        page.click('#tab-start')
         page.click('#demo')
         until(page, "virtualizer.model.state === 'on'")
         page.evaluate("virtualizer.slots.show(true)")
@@ -150,7 +151,7 @@ def main() -> int:
         print('ok   a setup is kept over a visit; a second tab has a demo unit of its own')
 
         for path in ('assets/firmware-3.03-plain.bin', 'assets/programs/index.json', 'assets/programs/saw-synth.json', 'assets/icon.svg', 'docs/dsp-program-format.md', 'LICENSE', 'THIRD_PARTY.md', 'THIRD-PARTY.txt'):
-            assert page.evaluate('async (u) => (await fetch(u)).status', path) == 200, path
+            assert page.request.get(f'{base}/web/dist/{path}').status == 200, path
         print('ok   the files at their addresses')
         page.close()
 

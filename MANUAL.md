@@ -693,7 +693,7 @@ With op 02 of the [SysEx monitor](#sysex-monitor), space 2, up to 4 bytes a mess
 4. Program Change 5. (If program 5 was running, it goes on with the old one until then.)
 
 If the transfer breaks off, there is no program 5 until you send it again. Writing `00` to 0x180 removes one. To read what
-is stored, use op 01. The DSP lab of the [web editor](#the-web-editor) does all this. `tests/user_program.py` makes the bytes and the messages, and is short enough to copy into a web page.
+is stored, use op 01. The Sound code tab of the [web editor](#the-web-editor) does all this. `tests/user_program.py` makes the bytes and the messages, and is short enough to copy into a web page.
 
 ### A worked example
 
@@ -740,10 +740,10 @@ and put them back.
 
 1. Use Chrome or Edge on a computer. Other browsers may have no Web MIDI.
 2. Connect MIDI both ways: the unit's MIDI OUT to the interface's input, its MIDI IN to the interface's output.
-3. Open the page, press "Choose MIDI ports", allow MIDI devices, choose the ports and press "Connect". It finds the unit whatever its
-   MIDI channel is.
+3. Open the page, press "Connect my DSP1000P", allow MIDI devices, and choose both ports if the page asks. It finds the unit whatever its
+   MIDI channel is, and next time it uses the same ports.
 
-"Start the demo unit" does the same with an emulated unit, with sound and without any hardware. The page's Help view has the rest.
+"Start the demo unit" does the same with an emulated unit, with sound and without any hardware. The page's Help tab has the rest.
 
 While it is connected the page asks the unit for its display many times a second. If a sequencer needs the whole MIDI line, disconnect
 the page.

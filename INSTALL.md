@@ -3,8 +3,8 @@
 The DSP1000P cannot be updated over MIDI. Its program is in a socketed 28-pin EPROM on the board behind the front panel, and
 new firmware means a new chip. Nothing in the unit is modified: put the original chip back and it is a DSP1000P again.
 
-The [web editor](https://vp303.jamtronix.com/#install) takes you through the same steps: it saves your presets over MIDI, offers the files with their
-checksums and asks the unit afterwards what is in it. A demo unit lets you try that first.
+The [web editor](https://vp303.jamtronix.com/#install) takes you through the same steps, one at a time: it saves your presets over MIDI, offers the files with their
+checksums and asks the unit afterwards what is in it. A make-believe unit lets you try that first.
 
 **You do this at your own risk.** The unit runs on mains voltage inside. Switch it off, unplug the mains lead and wait a few
 minutes before you open it, and do not touch the power supply. If you are not used to working inside mains equipment, ask

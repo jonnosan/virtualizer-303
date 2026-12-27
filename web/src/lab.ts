@@ -10,7 +10,7 @@ import { discardStore, displacedPackage, putBackStored, readStoredPackage, remov
 import * as upload from './dsp/upload';
 import type { Model } from './model';
 import { USER_PROGRAM } from './params';
-import { shortName } from './stored';
+import { measure, shortName } from './stored';
 
 /** How far a job is, of all its phases together: [from, share of the time]. */
 type Phases = Partial<Record<upload.Phase, [number, number]>>;
@@ -151,6 +151,17 @@ export class Lab {
     const start = new Map(c.start), values = this.m.lab?.values;
     if (values && this.isMoved(c)) for (const x of c.controls) if (values.has(x.id)) start.set(x.slot, controlWord(x, values.get(x.id) as number));
     return storedForm(c, start);
+  }
+
+  /** Why it can't be stored, or "". */
+  unfit(c: Compiled): string {
+    const form = this.storable(c), { problems } = measure(form.words, form.start);
+    return problems.length ? `This program cannot be stored: ${problems.join('; ')}.` : '';
+  }
+  /** The bytes it would take in the unit. */
+  sizeOf(c: Compiled): number {
+    const form = this.storable(c);
+    return measure(form.words, form.start).bytes;
   }
 
   /** Store a program as program 5 and start it: about 10 seconds. What is stored there now is lost: the owner agrees first. */

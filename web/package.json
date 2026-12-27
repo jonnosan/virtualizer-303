@@ -11,7 +11,8 @@
     "build": "npm run typecheck && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "test:browser": "npm run build && uv run --no-project --with playwright==1.66.1 python tests/browser.py",
+    "walk": "npm run build && node node_modules/jtx-panel-kit/src/testing/checklist.mjs",
+    "test:browser": "npm run build && uv run --no-project --with playwright==1.66.1 python tests/browser.py && uv run --no-project --with playwright==1.66.1 python tests/app.py",
     "typecheck": "tsc --noEmit --preserveSymlinks -p ."
   },
   "dependencies": {
