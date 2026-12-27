@@ -1,4 +1,4 @@
-"""Write data/dsp.json: what js/dsp/ must reproduce, computed by the firmware's own Python assembler and coefficient maths.
+"""Write data/dsp.json: what the page's assembler and packages must reproduce, computed by the firmware's own Python assembler and coefficient maths.
 
     python tests/make_dsp_golden.py [--fw DIR]
 

@@ -7,42 +7,38 @@ real firmware image on an emulated unit, with sound.
 **It is live at <https://vp303.jamtronix.com>.** The firmware is in the folder above this one: [README](../README.md),
 [manual](../MANUAL.md), [installing](../INSTALL.md).
 
-It is a static page: plain ES modules, no framework, no build step, nothing loaded from elsewhere. It needs Chrome or Edge on a
-computer.
+It is TypeScript and Preact on [jtx-panel-kit](https://github.com/jonnosan/jtx-panel-kit), which has the parts that all our panels share. The built page is static
+files, and nothing is loaded from elsewhere. It needs Chrome or Edge on a computer.
 
-## Serve it
+    npm ci
+    npm run dev                      # at the address it prints
+    npm run typecheck && npm test
+    npm run build                    # into dist/
 
-Any web server will do, also in a sub-folder. Browsers give MIDI only to `https` addresses and to the computer itself:
+Browsers give MIDI only to `https` addresses and to the computer itself. The built page works in any folder of a web server; opened as a file it does not,
+since browsers load modules only from a server.
 
-    python -m http.server 8000 --bind 127.0.0.1
-
-Then open `http://127.0.0.1:8000/`. Opening `index.html` as a file does not work: browsers load modules only from a server.
-
-The page's own policy (the Content-Security-Policy in `index.html`) keeps it from loading or sending anything elsewhere.
-
-`js/ui/links.js` holds the addresses of the manual and the other documents. They point to the files on GitHub, as only this folder is on
-the web server.
+The page's own policy (the Content-Security-Policy, in `vite.config.ts`) keeps it from loading or sending anything elsewhere. The one thing it allows beyond the
+kit's own policy is reading files from its own address: the firmware's image and the example programs. The demo unit compiles its DSP programs while it runs; it
+does so in a worker, which a page's policy doesn't reach, so the page itself may not compile anything.
 
 ## Publish it
 
-The live page is the `gh-pages` branch: the folder that `make_site.py` writes, put there by hand after the tests have passed.
+`.github/workflows/pages.yml` tests and builds `main` and publishes it at the address, and the branch `next` at `/next/` beside it. Nothing in `next` can
+stop or change the live page. Its first lines say how to start it by hand.
+
+These addresses stay as they are, since others link to them: `assets/firmware-3.03-plain.bin`, `assets/programs/`, `docs/dsp-program-format.md`, and the tabs `#play`,
+`#drums`, `#sequencer`, `#modulation`, `#setups`, `#lab`, `#midi`, `#install`, `#help`.
 
 ## Test it
 
-    uv run --no-project --with playwright python tests/run.py
-
-runs everything in headless Chrome (about twelve minutes). `tests/test_app.py` uses the whole page as a person would, every view, on
-the demo unit. No test touches a MIDI device. [tests/README.md](tests/README.md) has the rest.
-
-    uv run --no-project --with playwright python tests/shots.py
-
-takes pictures of every view into `shots/`.
+[tests/README.md](tests/README.md). No test touches a MIDI device.
 
 ## What the unit can do
 
 The page asks the unit with a ping:
 
-- **The last byte of the answer** says what the firmware can do (`featuresOf` in `js/params.js`): 1 program 5 and writes that never spoil
+- **The last byte of the answer** says what the firmware can do (`featuresOf` in `src/params.ts`): 1 program 5 and writes that never spoil
   others, 2 the max 606's clap, 4 the kit choice, 8 program 6 and Program Changes 7 to 10. The page looks at each bit by itself, never at the whole answer, so
   that a later version can add some. It shows only what the unit has.
 
@@ -52,34 +48,67 @@ tests' data again ([tests/README.md](tests/README.md)).
 
 ## What has been tried on a real unit
 
-`tests/real_unit.py` passed on a real unit. Following a MIDI clock and the live input were tried by hand.
+Whatever has only run on the demo unit carries a small "untested" label in the page. The labels and this table come from `src/claims.ts`.
 
-Whatever has only run on the demo unit carries a small "untested" label in the page. The labels come from one table,
-`js/ui/status.js`: after a test on the hardware set that feature's `tested` to `true`.
+| Part | On a real unit | How |
+|---|---|---|
+| Connecting to a unit through a MIDI interface | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
+| The MIDI interface unplugged and in again: the page goes on by itself | no | New in version 6; on a simulated unit only |
+| Another MIDI port chosen while connected | no | New in version 6; on a simulated unit only |
+| Changing the unit's MIDI channels | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
+| The mirrored display, lights and keys | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
+| Turning the wheel from the page | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
+| Changing the program | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
+| The sound controls | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
+| The second oscillator's controls | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
+| Drive and output level | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
+| The delay controls | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
+| The live input and FX mode | yes | Version 5, December 2026: tried by hand, it worked. Version 6 sends the same (tests/golden) |
+| Playing the unit from the page | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
+| Playing the drums from the page | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
+| The drum controls | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
+| The drum pans | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
+| Start, stop, tempo and the live position | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
+| Following a MIDI clock from another device | yes | Version 5, December 2026: tried by hand, it worked. Version 6 sends the same (tests/golden) |
+| Choosing built-in and random patterns | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
+| The LFO controls | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
+| Saving, loading and erasing setups | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
+| Setups as files | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
+| Uploading a DSP program | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
+| Storing a program of your own in the unit | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
+| The 808 kit of programs 1 and 3 | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
+| The max 606's clap | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
+| Program 6, the 808 and the 606 together | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
+| Asking a unit whether firmware 3.03 is in it, on the Firmware tab | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
+| Reading the presets of a unit with its original firmware | no | Not tried |
+| Sending a backup to a unit with its original firmware | no | Not tried |
+| A DSP program that starts at power-on | no | Not tried |
 
 ## How it is put together
 
 | Folder or file | What it does |
 |---|---|
-| `js/wire.js`, `js/webmidi.js` | the monitor's SysEx frames; Web MIDI ports |
-| `js/unit.js` | the unit: requests one at a time, notes and controls, display, keys, setups |
-| `js/midilog.js`, `js/stock.js` | the MIDI log: what is kept and each message in words; the unit with its original firmware: backup, files for the chip, a make-believe unit |
-| `js/params.js`, `js/patterns.js`, `js/setup.js`, `js/stored.js` | every control with its range and meaning, the kits, what each build can do; the patterns; the format of a setup, and of the stored program 5 |
-| `js/demo/` | the demo unit: 8051, board and DSP, in a worker |
-| `js/dsp/` | the DSP lab: assembler, checks, program packages ([docs/dsp-program-format.md](docs/dsp-program-format.md)), upload, program 5 (`store.js`), locks between tabs |
-| `js/ui/app.js` | the page's state: connection, values, sending controls at a bearable rate |
-| `js/ui/controls.js`, `keyboard.js`, `panel.js`, `connect.js` | knobs and menus; the keyboard; the front panel; the bar at the top |
-| `js/ui/views/` | one file for each view |
-| `css/` | `base.css` colours and controls, `panel.css` the top of the page, `views.css` the views |
+| `src/wire.ts` | the monitor's SysEx frames |
+| `src/unit.ts` | the unit: requests one at a time, notes and controls that never wait for them, display, keys, setups |
+| `src/connection.ts` | the unit under the kit's Session: whether it answers, long jobs, other tabs. It adds no message |
+| `src/model.ts` | the page's state, without its looks: connection, values, sending controls at a bearable rate, long jobs |
+| `src/lab.ts`, `src/slots.ts`, `src/stockside.ts` | the jobs of the DSP lab; the eight setups; the unit with its original firmware |
+| `src/midilog.ts`, `src/stock.ts` | each message in words, for the kit's log; the original firmware: backup, files for the chip, a make-believe unit |
+| `src/params.ts`, `src/patterns.ts`, `src/setup.ts`, `src/stored.ts` | every control with its range and meaning, the kits, what each build can do; the patterns; the format of a setup, and of the stored program 5 |
+| `src/setupfiles.ts` | names and files of setups |
+| `src/demo/` | the demo unit: 8051, board and DSP, in a worker, and its sound |
+| `src/dsp/` | the DSP lab: program packages ([docs/dsp-program-format.md](docs/dsp-program-format.md)), upload, program 5 (`store.ts`), locks between tabs. The assembler and its checks are the kit's |
+| `src/claims.ts`, `src/links.ts`, `src/served.ts` | what was tried on a unit; addresses out of the page; files beside the page |
+| `src/main.tsx` | where the page begins |
 
 Texts from files (setups, DSP programs) only ever become text nodes, never HTML.
 
-What the page keeps in the browser: the MIDI ports chosen last, the names of setups, the demo unit's memory, and a backup of the
+What the page keeps in the browser, under the same names and in the same form as before version 6: the MIDI ports chosen last, the names of setups, the demo unit's memory, and a backup of the
 unit's setups while a DSP program is being uploaded or is installed.
 
 What the page never does, whatever happens on the line: it sends nothing but a ping before firmware 3.03 has answered, or
 after a silence until it has answered again; it does not
-share a unit with a second tab of itself; it does not write kept setups into a unit they do not seem to come from without asking; it does
+share a unit with a second tab of itself, nor with a tab that has the page as it was before version 6; it does not write kept setups into a unit they do not seem to come from without asking; it does
 not store a program over another one without asking.
 
 Times it allows for: 0.22 s after a change to program 5 (the unit takes up to 0.19 s and hears nothing), 0.6 s and more for the answer to
@@ -87,7 +116,7 @@ a program load (op 05 takes 0.22 s), 0.5 s for a write near the stored program, 
 
 ## Credits
 
-The DSP emulation and the assembler rest on the TMS57002 core of [MAME](https://www.mamedev.org/): [THIRD_PARTY.md](THIRD_PARTY.md).
+The DSP emulation and the assembler rest on the TMS57002 core of [MAME](https://www.mamedev.org/): [THIRD_PARTY.md](THIRD_PARTY.md), which the built page has as `THIRD-PARTY.txt` too.
 
 ## Licence
 

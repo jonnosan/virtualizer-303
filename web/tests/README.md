@@ -1,43 +1,54 @@
 # Tests
 
-    uv run --no-project --with playwright python tests/run.py
+    npm test                 # no browser, no device: about a minute
+    npm run test:browser     # the built page in headless Chrome (needs uv and Chrome)
 
-runs every `test_*.py` here in headless Chrome. Each can also be run by itself, with words from a test's name to pick tests.
-None of them uses a MIDI device.
+No test touches a MIDI device. Where one needs a unit it uses the real firmware image on the demo unit's emulated board, on pretend time (`pretend.ts`): a minute of
+the unit's life takes well under a second, and every run is the same to the byte and to the millisecond. `cable.ts` puts such a unit behind a pretend MIDI
+interface that can be unplugged and that can lose or delay messages.
 
 | File | Tests |
 |---|---|
-| `test_app.py` | the whole page as a person uses it, every view, on the demo unit; connecting through a stand-in for Web MIDI |
-| `test_core.py` | frames, controls, setups and the `Unit`, against the firmware |
-| `test_demo.py` | the demo unit, against the reference emulators |
-| `test_dsp.py` | the DSP lab's assembler, packages and upload |
-| `test_site.py` | the published files by themselves: every view, no missing file, no other host, no dead link into the repository |
+| `device/core.test.ts` | frames, controls, setups, the log's words and the `Unit`, against the firmware (`data/vectors.json`) |
+| `device/dsp.test.ts` | the DSP lab: assembler, packages, upload, program 5, installing, each broken off everywhere |
+| `device/demo.test.ts` | the demo unit against the reference emulators, write for write and sample for sample |
+| `model.test.ts` | what the page does since version 6 and did not do before: an interface that goes and comes back, another port, a unit that is switched on later, a tab that nobody looks at |
+| `repo.test.ts` | nothing private in the repository; the README's claims; the images |
+| `workflow.test.ts` | who may publish what, and how `next` is put beside the live page |
+| `browser.py` | the built page: the demo unit in its worker with sound, under the content policy, in a sub-folder |
+| `golden/` | the page as it was before version 6 beside this one, see below |
 
-`shots.py` is no test: it takes pictures of every view into `shots/`. `app_page.py` is what it shares with `test_app.py`.
+The three in `device/` are the tests of version 5, in its JavaScript, on the new modules.
 
-`core/vectors.json` holds what the firmware itself does: its tables, and what its image answers on the 8051 emulator of the
+## The golden tests
+
+    git worktree add ../v5 v3.03                     # or a clone, at 0edd945
+    OLD_PAGE=.../v5/web npx vitest run tests/golden  # about a quarter of an hour
+
+They run the old page's own files and the new ones, each on a unit of its own, and compare every message with the millisecond at which it was sent, what the unit
+holds afterwards (RAM, EEPROM, the DSP's coefficients), what is kept in the browser and what the page shows or says: every control of every program and kit,
+notes and slides, patterns, the sequencer, keys and wheel, program changes, channels, setups, polling, the DSP lab with program 5 and the start at power-on, and
+the steps for a unit with its original firmware. Each also with answers that are lost or come late, requests that are not heard, and a line that goes
+dead for good. They also let either page go on with what the other one left in the browser. Without `OLD_PAGE` they are skipped, as on GitHub.
+
+`src/claims.ts` rests on them: a part that was tried on a real unit with version 5 counts as tried only as long as they pass. Run them before a change to `unit.ts`,
+`connection.ts`, `model.ts`, `lab.ts` or `src/dsp/` goes out.
+
+## The data
+
+`data/vectors.json` holds what the firmware itself does: its tables, and what its image answers on the 8051 emulator of the
 firmware's tests. After a change to the firmware write it again (about 90 seconds; plain Python):
 
-    python tests/core/make_vectors.py
+    python tests/make_vectors.py
 
-The firmware is taken from the folder above this app; `--fw` names another one. `test_core.py` then shows what in `js/params.js`, `js/setup.js` or
-`js/unit.js` no longer agrees, and whether the demo unit runs the same image.
+The firmware is taken from the folder above this one; `--fw` names another one. `core.test.ts` then shows what in `src/` no longer agrees, and whether the demo
+unit runs the same image.
 
-`data/dsp.json` holds what the firmware's own Python assembler makes of its DSP programs. Write it again with
-`python tests/make_dsp_golden.py`. `test_dsp.py` also plays three of the example programs of `assets/programs/` in the firmware's DSP
-simulator (`../tests/tms57002sim.py`); without it, it says that it skips them.
+`data/dsp.json` holds what the firmware's own Python assembler makes of its DSP programs. Write it again with `python tests/make_dsp_golden.py`.
 
 `data/demo-board.json` and `data/demo-sound.json` hold what the firmware's image does on the Python emulators of the firmware's tests, which
-the demo unit must match write for write and sample for sample. `python tests/make_demo_golden.py board` (half a minute) and `sound` (some
-minutes) write them again from `assets/firmware-3.03-plain.bin`. They include a program stored as number 5.
+the demo unit must match. `python tests/make_demo_golden.py board` (half a minute) and `sound` (some minutes) write them again from
+`assets/firmware-3.03-plain.bin`. They include a program stored as number 5.
 
-`data/firmware-3.03-b3-early.bin` is an early build 3, whose ping ends in 0. `test_app.py` gives it to the demo unit in one test, to see that the
-page still works with it and offers nothing that it lacks. Do not replace it with a newer image.
-
-On GitHub (`CI` is set) `run.py` gives a file that fails a second try, because many tests run against the clock. The sound goes to
-no device (`--disable-audio-output`).
-
-`test_app.py` also looks for private paths and e-mail addresses in the whole repository. Set `PRIVATE_WORDS` (separated by commas) to have it look
-for words of your own too.
-
-`real_unit.py` is no part of this: it runs `test_app.py`'s tests on a real unit, and it writes to the unit.
+`data/firmware-3.03-b3-early.bin` is an early build 3, whose ping ends in 0: the golden tests see with it that the page still works with such a unit and asks for
+nothing that it lacks. Do not replace it with a newer image.

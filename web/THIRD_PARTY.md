@@ -2,10 +2,14 @@
 
 | File | From | Licence |
 |---|---|---|
-| `js/dsp/optable.js` | The TMS57002 instruction table, extracted from [MAME](https://github.com/mamedev/mame), `src/devices/cpu/tms57002/tmsinstr.lst` (commit `8d21d5fd13`) | BSD-3-Clause, copyright Olivier Galibert |
-| `js/demo/dsp.js` | Code written for this app; what each instruction does follows MAME's TMS57002 core, `src/devices/cpu/tms57002/` | the same |
+| `src/demo/dsp.ts`, the demo unit's DSP | Code written for this page; what each instruction does follows [MAME](https://github.com/mamedev/mame)'s TMS57002 core, `src/devices/cpu/tms57002/` (commit `8d21d5fd13`) | BSD-3-Clause, copyright Olivier Galibert |
+| The TMS57002 instruction table of the DSP lab's assembler, in jtx-panel-kit: `src/chips/tms57002/optable.ts` | Extracted from MAME, `src/devices/cpu/tms57002/tmsinstr.lst` (the same commit) | the same |
+| Preact, in the built page | [preactjs/preact](https://github.com/preactjs/preact) | MIT, copyright Jason Miller |
+| jtx-panel-kit, in the built page | [jonnosan/jtx-panel-kit](https://github.com/jonnosan/jtx-panel-kit) | MIT, copyright Jonno Downes |
 
-## BSD-3-Clause
+Vite, Vitest, happy-dom and TypeScript build and test the page and are not part of it.
+
+## BSD-3-Clause (MAME)
 
 Copyright Olivier Galibert
 
@@ -26,3 +30,27 @@ SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PRO
 SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
 WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
 THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+## MIT (Preact)
+
+The MIT License (MIT)
+
+Copyright (c) 2015-present Jason Miller
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

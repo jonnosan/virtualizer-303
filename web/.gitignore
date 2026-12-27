@@ -1,2 +1,6 @@
+node_modules/
+dist/
+.vite/
 __pycache__/
 shots/
+.DS_Store

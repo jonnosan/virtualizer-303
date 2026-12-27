@@ -1,0 +1,28 @@
+{
+  "name": "virtualizer-303-editor",
+  "version": "6.0.0",
+  "private": true,
+  "description": "The web page of virtualizer-303, firmware 3.03 for the Behringer DSP1000P: play it, change its sound and store setups from the browser.",
+  "license": "MIT",
+  "author": "Jonno Downes",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "npm run typecheck && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:browser": "npm run build && uv run --no-project --with playwright==1.66.1 python tests/browser.py",
+    "typecheck": "tsc --noEmit --preserveSymlinks -p ."
+  },
+  "dependencies": {
+    "jtx-panel-kit": "git+https://github.com/jonnosan/jtx-panel-kit.git#a5e2782a9ccad424cbf983144352543f7602fa90",
+    "preact": "11.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4",
+    "happy-dom": "21.0.4",
+    "typescript": "6.0.3",
+    "vite": "8.4.1",
+    "vitest": "5.1.2"
+  }
+}
