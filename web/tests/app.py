@@ -362,6 +362,18 @@ def test_sequencer(page):
     page.fill('.pattern.drum .number', '99')
     page.keyboard.press('Enter')
     until(page, 'M.sound.values.drumRandom === 99')
+    # the arrow keys step through the patterns, and each one plays at once
+    page.locator('.pattern.drum .number').focus()
+    for want in (100, 101, 102):
+        page.keyboard.press('ArrowUp')
+        until(page, f"M.value('drumRandom') === {want}", 2)
+        assert page.input_value('.pattern.drum .number') == str(want)
+    until(page, 'M.sound.values.drumRandom === 102')
+    page.keyboard.press('Control+A')
+    page.keyboard.type('200')                                                   # there is none: the one that plays stays, and is shown again
+    page.keyboard.press('Enter')
+    until(page, "document.querySelector('.pattern.drum .number').value === '102'")
+    assert page.evaluate("M.value('drumRandom')") == 102
     page.click('.pattern.bass [data-pattern="0"]')
     until(page, 'M.sound.values.bassRandom === 0')
     assert page.locator('.pattern.bass [data-pattern="0"][aria-checked=true]').count() == 1
@@ -398,6 +410,15 @@ def test_modulation(page):
     until(page, 'M.touched.size === 0')
     assert ram(page, 0xD1) == 3 and 25 < ram(page, 0xD3) < 45
     assert 'moves between' in first.inner_text()
+    # the speed remembers where it stood, free and in tempo, also while another tab is open
+    page.evaluate("M.set('lfo1Speed', 80)")
+    until(page, 'M.sound.values.lfo1Speed === 80')
+    first.locator('text=In tempo').click()
+    until(page, 'M.sound.values.lfo1Speed > 95')
+    tab(page, 'play')
+    tab(page, 'modulation')
+    first.locator('text=Free').click()
+    until(page, 'M.sound.values.lfo1Speed === 80')
     first.locator('text=In tempo').click()
     first.locator('select').nth(1).select_option(label='1/8')
     until(page, "M.sound.values.lfo1Speed === 120")
@@ -523,6 +544,52 @@ def test_lab(page):
     return f'upload {took:.0f} s'
 
 
+def test_lab_sends_what_is_written(page):
+    """The buttons go by the text as it is now, also when it was typed a moment ago and is not checked yet."""
+    start_demo(page)
+    tab(page, 'lab')
+    saw_synth(page)
+    page.evaluate("""() => { const area = document.querySelector('#draft-source'); area.value = 'this is no program'; area.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('#draft-load').click(); }""")
+    page.wait_for_timeout(500)
+    assert not page.locator('dialog[open]').count(), page.inner_text('dialog')
+    assert page.is_disabled('#draft-load') and page.locator('#draft-said.bad').count()
+
+
+def test_setups_broke_off(page):
+    """What was in a slot while another setup went in, and only this browser has now: it can be saved, put back and forgotten."""
+    start_demo(page)
+    tab(page, 'setups')
+    page.wait_for_selector('[data-slot="0"] button:not([disabled])')
+    page.evaluate("M.set('cutoff', 101)")
+    until(page, 'M.sound.values.cutoff === 101')
+    page.click('[data-slot="3"] >> text=Save here')
+    page.wait_for_selector('[data-slot="3"].used')
+    page.wait_for_selector('[data-slot="3"] button:not([disabled])')
+    good = page.evaluate('M.unit.peek(2, 144, 40).then((b) => [...b])')
+    page.click('[data-slot="3"] >> text=Erase')
+    yes(page, 'Erase')
+    page.wait_for_selector('[data-slot="3"]:not(.used) button:not([disabled])')
+    page.click('#disconnect')
+    until(page, "M.state === 'none'")
+    page.evaluate("""(b) => { const hex = b.map((x) => x.toString(16).padStart(2, '0')).join('');
+      localStorage.setItem('demo:virtualizer-303.setups.before', JSON.stringify([3, 6].map((slot) => ({ time: new Date().toISOString(), slot, name: '<b>Mine</b>', bytes: hex })))); }""", good)
+    start_demo(page)
+    page.wait_for_selector('#setup-before-1')
+    assert '"<b>Mine</b>"' in text(page, '#setup-before-0') and 'slot 3' in text(page, '#setup-before-0')
+    path = save_file(page, lambda: page.click('#setup-save-0'))
+    assert json.loads(path.read_text())['slot'] == 3 and path.name == 'setup-b-mine-b.json', path
+    page.click('#setup-back-0')
+    yes(page, 'Put it back')
+    until(page, "document.querySelectorAll('[id^=setup-before]').length === 1")
+    assert page.evaluate('M.unit.peek(2, 144, 40).then((b) => [...b])') == good
+    assert 'slot 6' in text(page, '#setup-before-0')
+    page.click('#setup-forget-0')
+    yes(page, 'Forget')
+    until(page, "!document.querySelector('#setup-before-0')")
+    assert page.evaluate("localStorage.getItem('demo:virtualizer-303.setups.before')") is None
+
+
 def test_lab_breaks_off(page):
     """The page goes away in the middle of an upload: the setups come back on the next visit, and only for this unit."""
     start_demo(page)
@@ -573,6 +640,15 @@ def test_lab_install(page):
         yes(page, 'Install')
     assert d.value.suggested_filename == 'setups-backup.json'
     until(page, 'M.installed && !M.busy')
+    # it runs already: with its keys and its controls, which reach the DSP
+    page.wait_for_selector('.dock .piano')
+    assert page.locator('#sc-now [data-control]').count() == page.evaluate('M.lab.compiled.controls.length') > 3
+    slot = 'M.unit.peek(3, 0x14 * 4, 4).then((b) => [...b].join())'
+    old = page.evaluate(slot)
+    page.fill('[data-control=cutoff]', '420')
+    page.wait_for_timeout(300)
+    assert page.evaluate(slot) != old, 'the control did not reach the DSP'
+    assert 'is in your downloads' in text(page, '#sc-said') and 'comes back when the unit is switched off and on' in text(page, '#sc-now')
     tab(page, 'play')
     page.click('[data-key=STORE]')
     until(page, "document.querySelector('#toast').textContent.includes('installed where the setups are kept')")
@@ -585,7 +661,7 @@ def test_lab_install(page):
     assert 'Sound code: Saw synth' in text(page, '#program')
     # a unit that has just started has its own program for a moment, and may be asked just then
     page.wait_for_timeout(4000)
-    page.evaluate("() => { const { unit } = M; unit.restarted(); unit.foreign = false; unit._emit('foreign', { foreign: false }); }")
+    page.evaluate("() => { const { unit } = M; unit.restarted(); unit.foreign = false; unit._emit('looked', { foreign: false }); }")
     page.wait_for_timeout(5000)
     assert 'Sound code: Saw synth' in text(page, '#program') and page.evaluate('M.unit.foreign')
     # but somebody who chooses program 0 right after the start is believed, a little later
@@ -1288,7 +1364,8 @@ def test_lab_bad_program(page):
     yes(page, 'Upload and run')
     until(page, "document.querySelector('#toast').textContent.includes('still loaded')", 90)
     until(page, '!M.busy')
-    page.wait_for_selector('#sc-runs >> text=not known')
+    until(page, "M.loader.runs.is === 'ours'")                                  # the unit's next answer says that it is still in
+    page.wait_for_selector('#sc-runs >> text=Saw synth')
     assert page.is_enabled('#sc-back')
     assert 'Sound code: Saw synth' in text(page, '#program')
     page.evaluate('() => { window.garble = false; M.unit.programChange = window.kept; }')
@@ -1367,6 +1444,8 @@ def test_duo_and_picks(page):
     assert sent(page)[-1][1:3] == [0xB0, 25] and page.locator('[data-param="808l.snare.tune"] .cc').inner_text() == 'CC 25'
     tab(page, 'sequencer')
     assert '808 drums' in text(page, '.pattern.bass h2') and page.locator('.pattern.bass .hit').count() == 64
+    tab(page, 'drums')
+    assert page.get_attribute('[data-side=L]', 'aria-checked') == 'true', 'the kit on the desk is forgotten'
     tab(page, 'play')
     for n, name in ((10, 'Gated input'), (9, 'Input effect'), (8, '303 square + 808'), (0, '303')):
         page.click(f'[data-program="{n}"]')

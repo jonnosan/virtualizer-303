@@ -155,8 +155,11 @@ function Lane({ m, p }: { m: Model; p: Param }) {
   );
 }
 
+/** Which of program 6's kits is on the desk: also after another tab was open. */
+const kept = { left: false };
+
 export function Drums({ t }: View) {
-  const m = t.model, [left, setLeft] = useState(false);
+  const m = t.model, [left, show] = useState(kept.left), setLeft = (on: boolean) => { kept.left = on; show(on); };
   const { duo, kit, program, names } = useShown(m, () => ({ duo: m.program === DUO_PROGRAM, kit: m.kit, program: m.program, names: PROGRAMS.map((p) => m.programName(p.number)).join('\n') }));
   const now = duo && left ? '808l' : kit;
   return (

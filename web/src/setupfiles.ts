@@ -16,7 +16,7 @@ const MAX_NAMES = 400;
 export const NAME_LENGTH = 40;
 
 export const toHex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-const fromHex = (text: unknown) => (typeof text === 'string' && /^([0-9a-f]{2})+$/i.test(text)
+export const fromHex = (text: unknown) => (typeof text === 'string' && /^([0-9a-f]{2})+$/i.test(text)
   ? Uint8Array.from(text.match(/../g) ?? [], (x) => parseInt(x, 16)) : new Uint8Array());
 
 /**

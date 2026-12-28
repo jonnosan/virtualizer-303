@@ -13,7 +13,7 @@ export function Help({ t, go, page, report }: View & { page: string; report: () 
       <h1>Help</h1>
       <h2 id="help-start">Start</h2>
       <ul>
-        <li><b>No unit at hand?</b> The demo unit runs the real firmware in your browser, with sound. Its setups are kept in this browser.</li>
+        <li><b>No unit at hand?</b> The demo unit runs the real firmware in your browser, with sound. Its setups are kept in this browser. Only one tab at a time has that one: a demo unit in a second tab keeps nothing.</li>
         <li><b>With the unit:</b> connect MIDI in both directions, the unit's MIDI OUT to the interface's input and its MIDI IN to the output. The page reads the unit's memory over MIDI, so one cable is not enough. Press "Connect", allow MIDI, and choose both ports if the page asks. Next time it uses the same two.</li>
         <li><b>Browser:</b> Chrome or Edge on a computer. Firefox may work. Safari, iPhone and iPad have no MIDI: there only the demo unit works.</li>
         <li><b>First things to do:</b><ol><li>On the <a href="#play">Play</a> tab choose program 0, press A on your computer's keyboard, turn Cutoff.</li><li>On the <a href="#sequencer">Sequencer</a> tab press Start, then New random until you like it.</li><li>Save it on the <a href="#setups">Setups</a> tab.</li></ol></li>
@@ -66,7 +66,7 @@ export function Help({ t, go, page, report }: View & { page: string; report: () 
         <li><b>Other sound than expected:</b> look at the program, and at the outputs. In programs 1 and 3 the 303 is on OUT L and the drums on OUT R. In program 0 OUT R has the second oscillator, an octave lower.</li>
         <li><b>Notes from your own keyboard</b> need the right MIDI channel: the unit's two channels are beside its display, on every tab.</li>
         <li><b>The unit does not answer:</b> is firmware 3.03 in it? The original firmware does not answer this page: <a href="#firmware">put 3.03 in</a> first. Is another program using the MIDI interface?</li>
-        <li><b>Another tab has the unit:</b> press "Take over" there where it says so, or disconnect in the other tab.</li>
+        <li><b>Another tab has the unit:</b> press "Take over" in this tab, on Play, or disconnect in the other one.</li>
         <li><b>The live input</b> needs program 0 and its level raised.</li>
         <li>Still stuck, or something is wrong? <BugReport about={report} /> on GitHub (it needs a free account there). The form opens with this page's version, the firmware and your browser filled in; please add the <a href="#log">MIDI log</a>.</li>
       </ul>
@@ -84,7 +84,7 @@ export function Help({ t, go, page, report }: View & { page: string; report: () 
       <p>virtualizer-303 is a replacement firmware for the Behringer DSP1000P: a bass synth in the style of the TB-303 with 606 and 808 style drums. It is an independent project, not made or endorsed by Behringer or Roland. Their names and product names belong to them.</p>
       <h2 id="help-privacy">Privacy</h2>
       <p>The page sends nothing anywhere. "Report a bug" opens a form on GitHub, where you see what you send before you send it.</p>
-      <p>It keeps its data in your browser: the names of the two MIDI ports used last, the names of setups, backups of a job that is under way or of an installed program, the demo unit's memory, and, until you close the tab, how far you got on the Firmware tab. Clearing the site's data removes all of it. Files that you open are only read here.</p>
+      <p>It keeps its data in your browser: the names of the two MIDI ports used last, the names of setups, backups of a job that is under way or broke off, or of an installed program, the name of a program of yours that runs in the unit and the number of the one to go back to, the demo unit's memory, and, until you close the tab, how far you got on the Firmware tab. Clearing the site's data removes all of it. Files that you open are only read here.</p>
     </div>
   );
 }

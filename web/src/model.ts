@@ -40,8 +40,10 @@ const START_MS = 4000;
 const AGAIN_MS = 2000;
 /** The names of the ports chosen last, as every version of this page has kept them. */
 const PORTS_KEY = 'virtualizer-303.ports';
+/** One tab of this page has a unit at a time. */
+export const UNIT_LOCK = 'virtualizer-303-unit';
 /** The page before version 6 locks a unit by the name of its port. Both pages may be open side by side, so this one takes that lock too. */
-const lockOf = (port: string) => `virtualizer-303.unit.${port}`;
+export const lockOf = (port: string) => `virtualizer-303.unit.${port}`;
 
 export type State =
   /** no connection */
@@ -139,8 +141,15 @@ export class Model {
   hasBackup = false;
   /** Another tab of this page has a job of the DSP lab under way. */
   elsewhere = false;
-  /** Called when the page lets go of the unit, to end what sounds outside of the Unit's own notes. */
-  lastWords: (() => void) | null = null;
+  /** Plays a DSP program of ours outside of the Unit's own notes. stopNow: the page lets go of the unit. hangs: the end of a note got lost, and
+   *  end() sends it again, once the unit has said that the program still runs. */
+  player: { stopNow(): void; readonly hangs: boolean; end(): void } | null = null;
+  /** The program that went in last on this visit, with its controls. */
+  private sent: Compiled | null = null;
+  /** It has just gone in, and the unit has not yet been seen to play it. */
+  private unseen = false;
+  /** The unit was switched off and on while a long job had it. */
+  private restartedInJob = false;
   /** A long job has the unit. */
   busy = false;
 
@@ -175,7 +184,7 @@ export class Model {
     }, LOG_BYTES);
     this.loader = this.newLoader();
     this.link = new Link({
-      name: 'virtualizer-303-unit', remember: PORTS_KEY, log: this.log,
+      name: UNIT_LOCK, remember: PORTS_KEY, log: this.log,
       session: (port) => this.sessionOver(port),
       begin: (s) => this.begin(s),
       end: () => this.silence(),
@@ -216,6 +225,11 @@ export class Model {
   /** Where the DSP lab keeps its backups for this unit. */
   get store(): upload.Store {
     return this.demo ? this.demoKeeps : realStore;
+  }
+
+  /** This is a second demo unit beside another tab's: nothing of it is kept. */
+  get demoForgets(): boolean {
+    return !!this.demo && this.demoKeeps !== demoStore;
   }
 
   /** The options every job of the DSP lab gets. */
@@ -363,7 +377,10 @@ export class Model {
     this.touched.clear();
     this.lab = null;
     this.findLab();
-    if (!this.lab && this.installed && unit.program === 0) this.startedInstalled();
+    if (!this.lab && this.installed && unit.program === 0) {
+      this.startedAt = now();                            // it may just have been switched on: then the program is on its way
+      this.startedInstalled();
+    }
     this.state = 'on';
     this.wasAway = false;
     this.tell('state');
@@ -458,25 +475,82 @@ export class Model {
     this.findLab();                         // a program that failed may run all the same: then there has to be a way back
   }
 
-  /** Whether a DSP program of this page still runs, by the note it left when it was sent. */
-  findLab() {
+  /** Take the program that a job left a note of, as the one that runs. */
+  private byNote() {
     let running: ReturnType<typeof upload.runningProgram> = null;
     try {
       running = upload.runningProgram(this.labOptions);
     } catch { /* no storage: no note */ }
     if (!running) this.lab = null;
-    else if (this.lab?.name !== String(running.name)) this.lab = { name: String(running.name), compiled: null };
-    if (this.unit && this.unit.program !== 0) this.lab = null;
+    else if (this.lab?.name !== String(running.name)) this.lab = { name: String(running.name), compiled: this.sent?.name === running.name ? this.sent : null };
+  }
+
+  /** Whether a DSP program of this page still runs, by the note it left when it was sent. (The next reading of the display says so for certain: look().) */
+  findLab() {
+    this.byNote();
+    if (this.unit && this.unit.program !== 0 && !this.unit.foreign) this.lab = null;
     this.knowRuns();
   }
 
   /** The Loader hears what the page has found out by itself. */
   private knowRuns() {
-    if (!this.loader.now) this.loader.know(this.lab ? { is: 'ours', id: this.lab.name, name: this.lab.name } : this.unit ? STOCK : UNKNOWN);
+    if (this.loader.now) return;
+    if (this.lab) this.loader.know({ is: 'ours', id: this.lab.name, name: this.lab.name });
+    else if (!this.unit) this.loader.know(UNKNOWN);
+    // an early build doesn't tell whether a program from outside is in: after a break it stays unknown until somebody chooses a program
+    else if (this.state !== 'on' || this.features.user || !this.unknown) this.loader.know(STOCK);
   }
 
-  /** The installed program runs since the unit was switched on. (Somebody may have gone back to the 303 since, on an earlier visit:
-   *  that cannot be told.) */
+  /** The page can't tell what the DSP plays: going back to the unit's own program is right in any case. */
+  get unknown(): boolean {
+    return this.loader.runs.is === 'unknown';
+  }
+
+  /** A job has put this program in. What there is to say if it doesn't run all the same, else null. */
+  entered(c: Compiled): string | null {
+    const { unit } = this;
+    if (!unit) return null;
+    const words = `"${c.name}" went into the unit, but it does not run any more`;
+    if (unit.program !== 0) {
+      const { program } = unit;
+      this.labEnded();
+      return `${words}: program ${program} was chosen on the unit meanwhile.`;
+    }
+    this.sent = c;
+    this.lab = { name: c.name, compiled: c };
+    this.unseen = this.features.user;
+    if (this.features.user || !this.restartedInJob) return null;
+    this.loader.know(UNKNOWN);
+    return `"${c.name}" went into the unit, but the unit was switched off and on meanwhile: it is not known whether it runs.`;
+  }
+
+  /** The unit has just said whether a program from outside is in its DSP. */
+  private look(foreign: boolean) {
+    if (this.busy || this.loader.now || !this.features.user) return;
+    if (!foreign) {
+      if (!this.lab && !this.unknown) return;
+      // a unit that has just been switched on says so too, until the installed program is loaded
+      if (now() - this.startedAt < START_MS) return;
+      const { lab, unseen } = this;
+      this.labEnded();
+      if (lab && unseen) this.say(`"${lab.name}" went into the unit, but it does not run any more: another program was chosen on the unit, or it was switched off and on.`, true);
+      return;
+    }
+    this.unseen = false;
+    if (!this.lab) {
+      this.byNote();
+      if (this.lab) {
+        this.knowRuns();
+        this.tell('notice');
+        this.changed();
+      } else if (this.installed) this.startedInstalled();
+      else if (!this.unknown) this.loader.know(UNKNOWN);          // sent by somebody else
+    } else if (this.unknown) this.knowRuns();
+    if (this.lab && this.player?.hangs) this.player.end();
+  }
+
+  /** The installed program runs since the unit was switched on. (Somebody may have gone back to the 303 since, on an earlier visit: look() finds that
+   *  out a little later, where the build tells.) */
   private startedInstalled() {
     let name = 'Installed program';
     try {
@@ -507,20 +581,14 @@ export class Model {
     });
     on('program', ({ program }) => {
       this.touched.clear();
-      if (program !== 0 && this.lab && !this.busy) this.labEnded();
+      if (program !== 0 && (this.lab || this.unknown) && !this.busy) this.labEnded();
       this.changed();
     });
     on('kit', () => {
       for (const id of [...this.touched.keys()]) if (paramById(id).kit) this.touched.delete(id);
       this.changed();
     });
-    on('foreign', ({ foreign }) => {
-      if (foreign || !this.lab || this.busy) return;
-      // A unit that has just been switched on says so too, until the installed program is loaded: look again later.
-      const wait = this.startedAt + START_MS - now();
-      if (wait <= 0) this.labEnded();
-      else later(() => { if (this.unit === unit && !unit.foreign && this.lab && !this.busy) this.labEnded(); }, wait);
-    });
+    on('looked', ({ foreign }) => this.look(foreign));
     on('stray', ({ space, addr }) => {
       this.tell('setups');
       if (!this.busy) this.say(`A MIDI byte was lost, and the unit wrote to a wrong place${space === 2 ? ` in its memory (${addr.toString(16)})` : ''}. Look at the setups, and check the MIDI cables.`, true);
@@ -528,11 +596,11 @@ export class Model {
     on('stored', () => { if (!this.busy) void this.readUser(unit); });
     on('restarted', () => {
       this.touched.clear();
-      if (this.busy) return;
+      if (this.busy) return void (this.restartedInJob = true);
       if (this.installed) {
         this.startedAt = now();
         this.startedInstalled();
-      } else if (this.lab) this.labEnded();       // the unit has started with its own program
+      } else if (this.lab || this.unknown) this.labEnded();       // the unit has started with its own program
     });
     on('replaced', async ({ version, ok }) => {
       if (!ok) {
@@ -546,7 +614,12 @@ export class Model {
       this.changed();
     });
     on('link', () => this.tell('notice'));
-    on('answered', () => void this.isBack(unit));
+    on('answered', () => {
+      void this.isBack(unit);
+      if (!this.player?.hangs || this.busy) return;
+      if (this.features.user) void unit.readDisplay().catch(() => {});       // look() goes on; a hidden page reads no display by itself
+      else if (this.lab) this.player.end();
+    });
     on('setups', () => this.tell('setups'));
   }
 
@@ -596,7 +669,9 @@ export class Model {
     this.startedAt = -Infinity;
     this.hasBackup = false;
     this.elsewhere = false;
-    this.lastWords = null;
+    this.player = null;
+    this.sent = null;
+    this.unseen = false;
     this.busy = false;
     this.wheelSteps = 0;
     this.failure = null;
@@ -605,7 +680,7 @@ export class Model {
 
   /** End what this page has sounding in the unit, at once. */
   silence() {
-    this.lastWords?.();
+    this.player?.stopNow();
     this.unit?.releaseNotes();
   }
 
@@ -788,6 +863,7 @@ export class Model {
     if (other) throw new Error(`Not now: ${other}. Wait until that has ended.`);
     return line.session.job(why, async () => {
       this.busy = true;
+      this.restartedInJob = false;
       unit.stopPolling();
       this.tell('notice');
       const end = unit.takeForJob();
@@ -807,17 +883,33 @@ export class Model {
     }, { goesOn: true });
   }
 
-  /** A long job has the unit: a key, the wheel or another program would get in its way (a setup stored now would overwrite what is being written). */
-  private notNow(): boolean {
-    if (this.busy) this.say(`Not now: ${this.link.holds ?? 'the unit is busy'}. Wait until that has ended.`, true);
-    return this.busy;
+  /**
+   * A job that works beside the polling, as reading and writing setups does: until the returned function is called there is no other job, no other port,
+   * no disconnecting and no other tab, and closing this one asks first. If the port goes meanwhile it goes no further. Null: another one runs, and
+   * the owner was told.
+   */
+  hold(why: string): (() => void) | null {
+    const { unit, line } = this;
+    if (!unit || !line || this.notNow()) return null;
+    const free = unit.takeForJob(), end = line.session.busy.begin(why, { job: true, controls: false, polls: false });
+    return () => {
+      free();
+      end();
+    };
+  }
+
+  /** A job has the unit: a key, the wheel or another program would get in its way (a setup stored now would overwrite what is being written). */
+  notNow(): boolean {
+    const job = this.link.holds ?? (this.busy ? 'the unit is busy' : null);
+    if (job) this.say(`Not now: ${job}. Wait until that has ended.`, true);
+    return !!job;
   }
 
   setProgram(program: number) {
     return this.run(async () => {
       if (!this.unit || this.notNow()) return;
       if (program === USER_PROGRAM && !this.unit.stored) return void this.say('The unit has no program of your own yet: store one on the Sound code tab.', true);
-      if (this.lab) {
+      if (this.lab || this.unknown) {
         await this.alone((unit) => upload.returnToFirmware(unit, { ...this.labOptions, prog: PICKS.find((x) => x.number === program)?.program ?? program }), 'going back to the 303');
         if (program > DUO_PROGRAM) await this.unit.programChange(program);
         this.labEnded();
@@ -835,7 +927,7 @@ export class Model {
   async startUser(): Promise<boolean> {
     const { unit } = this;
     if (!unit) return false;
-    if (this.lab) await this.setProgram(USER_PROGRAM);
+    if (this.lab || this.unknown) await this.setProgram(USER_PROGRAM);
     else {
       if (unit.program === USER_PROGRAM) await unit.programChange(0);     // a clean start: it may still have the older one in the DSP
       if (!await unit.programChange(USER_PROGRAM)) return false;
@@ -844,12 +936,14 @@ export class Model {
     return unit.program === USER_PROGRAM && !this.lab;
   }
 
+  /** The unit plays a program of its own. */
   labEnded() {
     this.lab = null;
+    this.unseen = false;
     try {
       this.store.removeItem(upload.KEYS.running);
     } catch { /* nothing kept */ }
-    this.knowRuns();
+    if (!this.loader.now) this.loader.know(STOCK);
     this.tell('notice');
     this.changed();
   }

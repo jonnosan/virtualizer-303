@@ -1,6 +1,6 @@
 # Tests
 
-    npm test                 # no browser, no device: about a minute
+    npm test                 # no browser, no device: about a minute. Give a slow test time: at its limit it would keep the page from going out
     npm run test:browser     # the built page in headless Chrome (needs uv and Chrome): about a quarter of an hour
     npm run walk             # the same page, held to the kit's list of what every panel must have; `-- --shots FOLDER` for pictures
 
@@ -14,6 +14,7 @@ interface that can be unplugged and that can lose or delay messages.
 | `device/dsp.test.ts` | the DSP lab: assembler, packages, upload, program 5, installing, each broken off everywhere |
 | `device/demo.test.ts` | the demo unit against the reference emulators, write for write and sample for sample |
 | `model.test.ts` | what the page does since version 6 and did not do before: an interface that goes and comes back, another port, a unit that is switched on later, a tab that nobody looks at |
+| `breaks.test.ts` | jobs that meet each other or break off, and what the page says then: letting go while setups are written, what runs after a job, Stop at the last moment, a note whose end got lost, a second tab beside the steps for the original firmware |
 | `repo.test.ts` | nothing private in the repository; the README's claims; the images |
 | `workflow.test.ts` | who may publish what, and how `next` is put beside the live page |
 | `code.test.ts` | the examples and the editor of the Sound code tab, the steps of the Firmware tab, old addresses |

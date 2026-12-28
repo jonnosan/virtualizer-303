@@ -138,6 +138,7 @@ The program runs once for every sample, 46,875 times a second. **Errors** stop a
 | It starts with `st0 diri plri diro plro sel m=2` and `st1 movm` | how the chip is wired to its surroundings. Other settings give a warning only |
 | At most 256 instructions, with the repeats of `rptk` | that is all there is time for |
 | It ends with the five lines below | through them the unit reads coefficients |
+| The instruction before this ending is no `rptk` (but `rptk 00`) | it would repeat the first line of the ending |
 | Only this ending uses `bioz`, `idle`, `lpc`, `lpd` and c(ff) | the same |
 | Branches go forwards, at most to the `bioz` | a loop can keep the program from ending in time |
 

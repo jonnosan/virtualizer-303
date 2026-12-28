@@ -137,9 +137,9 @@ export class LabCode extends SoundCode<Program, LabUnit> {
   readonly draft: Draft;
   /** the last file that was chosen, as it is, for the editor: also one with faults */
   lastFile: unknown = null;
-  /** the program that runs, if this page sent it on this visit */
+  /** the program that this page sent last, to run or to be installed */
   private sent: Program | null = null;
-  private outcome: { said: Said; of: Model['unit'] } | null = null;
+  private outcome: { said: Said; of: Model['unit']; lab: Model['lab'] } | null = null;
   private wanted = false;
   private readonly changed: () => void;
 
@@ -147,9 +147,12 @@ export class LabCode extends SoundCode<Program, LabUnit> {
     const programs: Program[] = [], tell = () => m.tell('notice');
     const device: CodeDevice<Program, LabUnit> = {
       programs, stock: 'the unit\'s own program', kinds: CHIP.kinds,
-      lost: 'A program is gone after a program change, or when the unit is switched off, unless it is stored in the unit.',
+      get lost() {
+        return m.installed ? 'The installed program comes back when the unit is switched off and on. Any other one is gone after a program change, or when the unit is switched off.'
+          : 'A program is gone after a program change, or when the unit is switched off, unless it is stored in the unit.';
+      },
       loader: () => (m.unit ? m.loader : null),
-      cannot: (what) => (what === 'back' ? (m.busy ? '' : m.lab ? '' : 'The unit runs its own program.') : this.notNow(what === 'store')),
+      cannot: (what) => (what === 'back' ? (m.busy || m.lab || m.unknown ? '' : 'The unit runs its own program.') : this.notNow(what === 'store')),
       load: own, back: own,
       set: () => undefined,
       save: (p) => ({ name: `${fileName(p.name)}.json`, bytes: packageToJson(p.file) }),
@@ -191,7 +194,7 @@ export class LabCode extends SoundCode<Program, LabUnit> {
   /** Why nothing can be sent now, or "". */
   notNow(store = false): string {
     const { m } = this;
-    if (m.busy) return `Wait: ${m.link.holds ?? 'the unit is busy'}.`;
+    if (m.busy || m.link.holds) return `Wait: ${m.link.holds ?? 'the unit is busy'}.`;
     if (m.needsRepair) return 'An earlier job broke off, and the setups are not back in the unit: see the notice at the top.';
     if (m.elsewhere) return 'Another tab of this page is working with the setups of a unit.';
     if (!store) return '';
@@ -210,7 +213,7 @@ export class LabCode extends SoundCode<Program, LabUnit> {
     const { toast } = this.m;
     this.outcome = null;
     const out = await job();
-    if (this.m.toast && this.m.toast !== toast) this.outcome = { said: this.m.toast, of: this.m.unit };
+    if (this.m.toast && this.m.toast !== toast) this.outcome = { said: this.m.toast, of: this.m.unit, lab: this.m.lab };
     this.changed();
     return out;
   }
@@ -220,7 +223,11 @@ export class LabCode extends SoundCode<Program, LabUnit> {
     const p = this.lab.progress, l = super.now;
     return p ? { why: p.title, words: p.text || p.title, done: 0, of: 0, share: p.share, canStop: p.canStop, back: l?.back ?? false } : l;
   }
-  override get said(): Said | null { return this.outcome && this.outcome.of === this.m.unit ? this.outcome.said : null; }
+  /** Good news goes when another program runs than when it was said. */
+  override get said(): Said | null {
+    const o = this.outcome;
+    return o && o.of === this.m.unit && (o.said.bad || o.lab === this.m.lab) ? o.said : null;
+  }
   override get running(): Program | null { return this.sent && this.m.lab?.compiled === this.sent.compiled ? this.sent : null; }
   override value(p: Program, c: Control) { return this.running === p ? this.lab.value(c) : c.default; }
   override set(p: Program, c: Control, value: number) { if (this.running === p && !this.now) void this.lab.set(c, Math.min(c.max, Math.max(c.min, value))); }
@@ -237,9 +244,20 @@ export class LabCode extends SoundCode<Program, LabUnit> {
       'It takes about half a minute. The setups are moved out of the way and put back; the program runs until you go back to the unit\'s own or switch the unit off.'], 'Upload and run')) return null;
     const no = this.why('load');
     if (no) return this.m.say(no, true), null;
-    if (await this.does(() => this.lab.start(c))) this.sent = p;
-    this.changed();
+    await this.does(() => this.lab.start(c));
+    this.isIn(p);
     return null;
+  }
+  /** The controls of a program are shown while it is the one that runs. */
+  private isIn(p: Program) {
+    if (this.m.lab?.compiled === p.compiled) this.sent = p;
+    this.changed();
+  }
+  /** Install a program at power-on; it runs at once. The owner has agreed. Returns the backup of the setups. */
+  async install(p: Program, replaceKept: boolean) {
+    const backup = await this.does(() => this.lab.install(p.compiled, replaceKept));
+    this.isIn(p);
+    return backup;
   }
   override async back() {
     if (!this.why('back')) await this.does(() => this.lab.back());

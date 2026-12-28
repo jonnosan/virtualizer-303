@@ -48,7 +48,7 @@ export class Lab {
   /** Whether a job may begin: nothing of an earlier one is left over. */
   get ready(): boolean {
     const { m } = this;
-    return !!m.unit && !m.busy && !m.needsRepair && !m.elsewhere;
+    return !!m.unit && !m.busy && !m.link.holds && !m.needsRepair && !m.elsewhere;
   }
 
   /** The same for program 5, which lies where some of that is kept. */
@@ -61,15 +61,14 @@ export class Lab {
    *  @param job gets how to tell its progress, and its options */
   private async work<T>(title: string, canStop: boolean, phases: Phases, job: (progress: upload.OnProgress, o: upload.Options) => Promise<T>): Promise<Done<T>> {
     const { m } = this;
+    if (!m.unit || m.notNow()) return undefined;
     const stop = this.stopping = new AbortController();
-    const { unit } = m;
-    if (!unit || m.busy) return undefined;
     this.progress = { title, text: '', share: 0, canStop };
     m.tell('notice');
     try {
       return await job((p) => {
         const [from, size] = phases[p.phase] ?? [0, 0];
-        const locked = !this.progress?.canStop || ['values', 'verify', 'restore', 'done'].includes(p.phase);
+        const locked = !this.progress?.canStop || ['load', 'values', 'verify', 'restore', 'done'].includes(p.phase);
         this.progress = { title, text: p.text, share: from + size * (p.total ? p.done / p.total : 0), canStop: !locked };
         m.tell('notice');
       }, { ...m.labOptions, signal: stop.signal });
@@ -113,11 +112,11 @@ export class Lab {
     const { m } = this;
     const r = await this.work(`Uploading "${c.name}"`, true, PHASES, (progress, o) => this.steps('uploading a program', () => upload.uploadJob(c, progress, o)));
     if (!r || r === 'other-unit') return false;
-    m.lab = { name: c.name, compiled: c };
-    m.say(`"${c.name}" runs on the unit`);
+    const gone = m.entered(c);
+    m.say(gone ?? `"${c.name}" runs on the unit`, !!gone);
     m.tell('notice');
     m.changed();
-    return true;
+    return !gone;
   }
 
   /** Back to the firmware's own program. */
@@ -212,8 +211,8 @@ export class Lab {
       this.steps('installing a program', () => upload.installJob(c, progress, { ...o, confirmed: true, replaceKept })));
     if (!r || r === 'other-unit') return null;
     m.installed = true;
-    m.lab = { name: c.name, compiled: c };
-    m.say('Installed. Keep the backup of the setups.');
+    const gone = m.entered(c);
+    m.say(`Installed. The backup of the setups is in your downloads: keep it.${gone ? ` ${gone} It starts with the unit when you switch it on.` : ''}`, !!gone);
     m.tell('notice');
     m.changed();
     return upload.backupToText(r.backup);
@@ -295,7 +294,7 @@ export class Lab {
     const { m } = this;
     if (this.player?.of === c && this.player.it.unit === m.unit) return this.player;
     const it = new upload.ProgramPlayer(m.unit as upload.LabUnit, c);
-    m.lastWords = () => it.stopNow();
+    m.player = { stopNow: () => it.stopNow(), get hangs() { return it.hangs; }, end: () => this.next(c, (x) => x.endHanging()) };
     return (this.player = { of: c, it, queue: Promise.resolve() });
   }
 

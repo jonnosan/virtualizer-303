@@ -90,7 +90,7 @@ Version 3.03, tested on one unit, as the table says. Reports from others are wel
 | Tempo, MIDI clock, start, stop, a clock that disappears | on the real unit |
 | Saving and loading setups 1-7 | on the real unit, over MIDI |
 | Fast program changes, long dense MIDI streams | on the real unit (see [Known limits](MANUAL.md#known-limits)) |
-| The web editor | on the real unit, all but a DSP program that starts at power-on, reading the presets from the original firmware and sending them back |
+| The web editor | most of it on the real unit; [the table in its README](web/README.md#what-has-been-tried-on-a-real-unit) says which parts, and how |
 | The live input as an effect and gated by notes and the sequencer (programs 9 and 10) | on the real unit with a test tone. Between notes it falls by 70 dB or more |
 | Keys, wheel, lights as hardware | on the real unit: every key, both wheel directions, every key light and both ladders |
 | What each panel page and key does, display labels, messages | in the emulator; on the real unit only partly |

@@ -208,6 +208,7 @@ export function storeJob(program: Storable, progress: OnProgress = () => {}, o: 
       { words: 'Writing the program', weight: 70, run: (d) => put(d.x, data, teller(d, progress)('write', 'Writing the program'), eitherSignal(o, d)) },
       { words: 'Reading it back', weight: 17, firm: true, run: async (d) => {
         const unit = d.x;
+        if (eitherSignal(o, d).aborted) throw new UploadError('cancelled', 'Cancelled.');      // Stop came while the last bytes went out
         teller(d, progress)('verify', 'Reading it back')(0, 1);
         const back = await readEeprom(unit, stored.BASE, data.length);
         if (back.some((b, i) => b !== data[i]) || !await accepted(unit)) {

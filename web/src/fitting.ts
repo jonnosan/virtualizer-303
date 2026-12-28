@@ -7,7 +7,7 @@ import { Walk, type WalkStep, keepWalk, readKept, tabStore } from 'jtx-panel-kit
 import { saveFile } from 'jtx-panel-kit/files/save';
 import type { Model } from './model';
 import { IMAGES, IMAGE_BUILD, dumpProblem, imageFile } from './stock';
-import type { StockSide } from './stockside';
+import { OtherTab, type StockSide } from './stockside';
 
 export type Way = 'on' | 'off';
 const RISK: WalkStep = { id: 'risk', ticks: [{ id: 'risk', text: 'read what can go wrong' }] };
@@ -81,7 +81,8 @@ export class Fitting {
     try {
       await job();
     } catch (e) {
-      this.say(step, 'bad', [`It did not work: ${(e as Error).message}`, 'Another program may have the MIDI interface: on Windows many serve only one at a time.']);
+      if (e instanceof OtherTab) this.say(step, 'bad', [e.message, 'Nothing was sent. Disconnect it there, or close that tab, and press the button again.']);
+      else this.say(step, 'bad', [`It did not work: ${(e as Error).message}`, 'Another program may have the MIDI interface: on Windows many serve only one at a time.']);
     }
     if (this.result(step)?.is === 'busy') this.results.delete(step);
     this.tell();

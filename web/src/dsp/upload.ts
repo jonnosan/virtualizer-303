@@ -433,6 +433,7 @@ function goingIn(c: Compiled, progress: OnProgress, o: Options, its: Carried, lo
       await writeEeprom(d.x, EEPROM.PROGRAM, image, teller(d, progress)('write', 'Writing the program'), eitherSignal(o, d));
     } },
     { words: 'Starting the program', weight: 13, leaves: { is: 'ours', id: o.id ?? c.name, name: c.name }, run: async (d) => {
+      if (eitherSignal(o, d).aborted) throw new UploadError('cancelled', 'Cancelled.');      // Stop came while the last bytes were read back
       const unit = d.x;
       const at = teller(d, progress);
       const { prog } = its.backup as Backup;
@@ -720,8 +721,10 @@ export const setControl = (unit: LabUnit, control: Control, value: number) => wr
 export class ProgramPlayer {
   unit: LabUnit;
   c: import("./package").Compiled;
-  /** the note that sounds: one voice, the last note wins */
+  /** the note that sounds: one voice, the last note wins. It is forgotten only once its end has gone out */
   note: number|null;
+  /** its end did not get through: the note may sound on, and is to be ended when the unit answers again (endHanging) */
+  hangs = false;
 
   constructor(unit: LabUnit, c: Compiled) {
     this.unit = unit;
@@ -731,8 +734,9 @@ export class ProgramPlayer {
 
   async noteOn(note: number, velocity: number = 90) {
     if (this.c.firmwareNotes) return this.unit.noteOn(note, velocity);
-    const legato = this.note !== null;
+    const legato = this.note !== null && !this.hangs;
     this.note = note;
+    this.hangs = false;
     for (const w of noteWrites(this.c, { on: true, note, velocity, legato })) await this._write(w);
   }
 
@@ -745,8 +749,20 @@ export class ProgramPlayer {
   async noteOff(note: number) {
     if (this.c.firmwareNotes) return this.unit.noteOff(note);
     if (this.note !== note) return;
-    this.note = null;
-    for (const w of noteWrites(this.c, { on: false, note })) await this._write(w);
+    try {
+      for (const w of noteWrites(this.c, { on: false, note })) await this._write(w);
+    } catch (e) {
+      this.hangs = this.note === note;
+      throw e;
+    }
+    if (this.note === note) this.note = null;
+  }
+
+  /** End the note whose end got lost. Only while the same program still runs: the caller has looked. */
+  async endHanging() {
+    if (!this.hangs || this.note === null) return;
+    this.hangs = false;
+    await this.noteOff(this.note);
   }
 
   /** End the note that sounds without waiting for anything: for the moment before the page lets go of the unit. (Notes the
@@ -754,6 +770,7 @@ export class ProgramPlayer {
   stopNow() {
     const { note } = this;
     this.note = null;
+    this.hangs = false;
     if (note === null || this.c.firmwareNotes) return;
     const writes = noteWrites(this.c, { on: false, note });
     if (this.c.missing.length) writes.unshift(...writes.slice(0, 1));     // the first one may be spoiled

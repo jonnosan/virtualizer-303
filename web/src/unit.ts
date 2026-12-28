@@ -119,6 +119,8 @@ export class UnidentifiedError extends Error {
 export class VerifyError extends Error {
   override name = 'VerifyError';
 }
+/** What was written is right, but a byte was lost on the way and something went to a wrong place too. */
+export class StrayError extends VerifyError {}
 
 const now = () => performance.now();
 
@@ -264,6 +266,8 @@ export interface UnitEvents {
   stored: { stored: boolean };
   /** a program from outside is in the DSP, or no more: somebody has chosen one of the unit's own */
   foreign: { foreign: boolean };
+  /** the display was read, whether or not something changed. foreign: a program from outside is in the DSP (never with a build that can't tell) */
+  looked: { foreign: boolean };
   /** a setup was written, erased or loaded from here */
   setups: { slot: number };
   /** the unit wrote to a place that nobody named: a MIDI byte of a poke was lost on the way and the rest moved up */
@@ -966,6 +970,7 @@ export class Unit extends EventTarget {
     }
     const display = decodeDisplay(ram.subarray(R.DISP - R.UIMODE), ram[0], pagesOf(this.features));
     this._changed('display', display);
+    this._emit('looked', { foreign });
     return display;
   }
 
@@ -1287,7 +1292,7 @@ export class Setups {
       const stored = await this._read(slot);
       if (!stored.ok || stored.bytes.some((b, i) => b !== setup.bytes[i])) throw new VerifyError(`Setup ${slot} was not stored`);
       await this._look(slot);
-      if (this.unit.strays !== strays) throw new VerifyError(`Setup ${slot} is stored, but a MIDI byte was lost on the way and the unit wrote to a wrong place too: look at the other setups`);
+      if (this.unit.strays !== strays) throw new StrayError(`Setup ${slot} is stored, but a MIDI byte was lost on the way and the unit wrote to a wrong place too: look at the other setups`);
       return stored;
     });
   }

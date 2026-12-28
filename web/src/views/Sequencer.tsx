@@ -79,9 +79,9 @@ function Pattern({ m, part }: { m: Model; part: 'bass' | 'drum' }) {
     m.set(id, v);
   };
   const step = (by: number) => choose(random, (m.value(random) + by + 126) % 127 + 1);
-  const number = () => {
-    const n = Math.round(Number(typed));
-    if (typed !== null && n >= 1 && n <= 127) choose(random, n);
+  const number = (text: string) => {
+    const n = Math.round(Number(text));
+    if (n >= 1 && n <= 127) choose(random, n);
     setTyped(null);
   };
   const title = !s.duo ? (part === 'bass' ? 'Bass' : 'Drums') : part === 'drum' ? '606 drums' : '808 drums';
@@ -99,7 +99,7 @@ function Pattern({ m, part }: { m: Model; part: 'bass' | 'drum' }) {
         <span class="label">Random <small class="cc">CC {paramById(random).cc}</small></span>
         <span class="stepper"><button type="button" class="small" aria-label="The number before" disabled={!!s.why} onClick={() => step(-1)}>−</button>
           <input type="number" min={1} max={127} class="number" aria-label={`Number of the random ${noun.toLowerCase()} pattern`} placeholder="1-127" disabled={!!s.why} value={typed ?? (s.n || '')}
-            onInput={(e) => setTyped(e.currentTarget.value)} onBlur={number} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); /* and the computer's keys play again */ }} />
+            onInput={(e) => setTyped(e.currentTarget.value)} onChange={(e) => number(e.currentTarget.value) /* at each step of the arrow keys, and when a typed number is done */} onBlur={() => setTyped(null)} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); /* and the computer's keys play again */ }} />
           <button type="button" class="small" aria-label="The next number" disabled={!!s.why} onClick={() => step(1)}>+</button></span>
         <button type="button" data-do="random" disabled={!!s.why} onClick={() => {
           let n = m.value(random);

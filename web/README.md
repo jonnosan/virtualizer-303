@@ -82,7 +82,7 @@ Whatever has only run on the demo unit carries a small "untested" label in the p
 | The 808 kit of programs 1 and 3 | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
 | The max 606's clap | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
 | Program 6, the 808 and the 606 together | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
-| Asking a unit whether firmware 3.03 is in it, on the Firmware tab | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
+| Asking a unit whether firmware 3.03 is in it, on the Firmware tab | no | Version 5 counted it as tried, but there is no record of how; on a simulated unit only |
 | Reading the presets of a unit with its original firmware | no | Not tried |
 | Sending a backup to a unit with its original firmware | no | Not tried |
 | A DSP program that starts at power-on | no | Not tried |
@@ -111,7 +111,9 @@ Whatever has only run on the demo unit carries a small "untested" label in the p
 Texts from files (setups, DSP programs) only ever become text nodes, never HTML.
 
 What the page keeps in the browser, under the same names and in the same form as before version 6: the MIDI ports chosen last, the names of setups, the demo unit's memory, and a backup of the
-unit's setups while a DSP program is being uploaded or is installed. New, and for one tab until it is closed: how far its owner has got on the Firmware tab.
+unit's setups while a DSP program is being uploaded or is installed, what storing a program 5 displaces, and the name of the DSP program that runs with the number of the one to go back to
+(`virtualizer-303.dsp.running`). New: what was in a slot while another setup is written into it (`virtualizer-303.setups.before`, which the older page leaves alone); and, for one tab
+until it is closed, how far its owner has got on the Firmware tab.
 
 What the page never does, whatever happens on the line: it sends nothing but a ping before firmware 3.03 has answered, or
 after a silence until it has answered again; it does not

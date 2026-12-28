@@ -1,5 +1,5 @@
 /** What needs the owner's attention, on every tab while it does; and the last word of whatever was done. */
-import type { ComponentChildren } from 'preact';
+import { type ComponentChildren, Fragment } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { FilePick } from 'jtx-panel-kit/app/FilePick';
 import { Notice } from 'jtx-panel-kit/app/Shell';
@@ -10,6 +10,7 @@ import { displacedPackage } from '../dsp/store';
 import { type Backup, backupFromText, backupToText } from '../dsp/upload';
 import type { Done } from '../lab';
 import { type Things, type View, agree, fileName, useTold } from './bits';
+import { setupFile } from '../setupfiles';
 import { textOf } from './Setups';
 
 /** The day and time of a backup. */
@@ -27,7 +28,7 @@ async function sure(t: Things, job: (confirmed: boolean) => Promise<Done<unknown
 }
 
 export function Notices({ t, go, tab }: View & { tab: string }) {
-  const { model: m, lab, asking } = t, { unit, pending, leftOver, displaced } = m, job = lab.progress;
+  const { model: m, lab, asking, slots } = t, { unit, pending, leftOver, displaced } = m, job = lab.progress;
   useTold(m, ['notice', 'state', 'changed']);
   if (m.state !== 'on' || !unit) return null;
   const s = unit.settings, idle = !m.busy;
@@ -54,6 +55,11 @@ export function Notices({ t, go, tab }: View & { tab: string }) {
         {button('left-over-back', 'Put the setups back', () => sure(t, (ok) => lab.putLeftOverBack(ok), otherUnit(leftOver)))}
         {button('left-over-save', 'Save them as a file', () => saveFile('setups-backup.json', backupToText(leftOver)))}
         {button('left-over-forget', 'Forget them', forget('leftOver', ['Forget the kept setups?', 'The backup in this browser is deleted. The unit stays as it is.']))}</>, true)}
+      {idle && !m.installed && !m.needsRepair && slots.left.map((x, i) => <Fragment key={`${x.time} ${x.slot}`}>{row(`setup-before-${i}`, `Writing setups broke off (${when(x)}). The setup that was in slot ${x.slot} before${x.name ? `, "${x.name}",` : ''} is still in this browser. If you have several units: it belongs to the one that was connected then.`, <>
+        {button(`setup-back-${i}`, 'Put it back', async () => { if (await agree(t, { lines: [`Put setup ${x.slot} back?`, `Whatever is in slot ${x.slot} of this unit now is replaced.`], yes: 'Put it back' })) await slots.putBack(x); })}
+        {button(`setup-save-${i}`, 'Save it as a file', () => saveFile(`setup-${fileName(x.name || String(x.slot))}.json`, setupFile(x)))}
+        {button(`setup-forget-${i}`, 'Forget it', async () => { if (await asking.ask({ lines: ['Forget this setup?', 'The copy in this browser is deleted. The unit stays as it is.'], yes: 'Forget', no: 'Cancel' })) slots.forget(x); })}</>, true)}</Fragment>)}
+      {m.demoForgets && <Notice id="demo-forgets">Another tab has the demo unit whose setups are kept. This one is a second demo unit and keeps nothing after you leave it: save what you want as a file.</Notice>}
       {idle && displaced && m.features.user && !m.installed && !m.needsRepair && row('displaced', `Storing "${displaced.kept.program}" as program 5 broke off (${when(displaced.kept)}). ${old ? `The program that was there before, "${old.name}",` : 'What was there before'} is still in this browser. ${displaced.complete ? 'The new program is in the unit, whole.'
         : displaced.belongs ? 'It is not in the unit any more.' : 'It does not seem to come from this unit: if you have several, connect the other one.'}${displaced.broken.length ? ` Setup ${displaced.broken.join(' and ')} was damaged on the way; "Put it back" repairs that too.` : ''}`, <>
         {button('displaced-back', displaced.belongs ? 'Put it back' : 'Put it into this unit', () => sure(t, (ok) => lab.putDisplacedBack(ok), { yes: 'Overwrite program 5', lines: ['Put it into this unit?', 'What this unit holds does not go with it: it may be from another unit, or this one was changed since. A program 5 in this unit will be lost. The setups stay.'] }))}

@@ -1,5 +1,4 @@
 /** Modulation: the two LFOs, with a picture of what they do to their target. */
-import { useRef } from 'preact/hooks';
 import type { Model } from '../model';
 import { LFO_SHAPES, LFO_SYNC, LFO_TARGETS, curves, fmtHz, optionOf } from '../params';
 import { Part, type View, useShown } from './bits';
@@ -25,6 +24,8 @@ function trace(shape: number, at: (share: number, y: number) => string) {
 }
 const ICONS = LFO_SHAPES.map((_, shape) => trace(shape, (x, y) => `${(2 + 32 * x).toFixed(2)} ${(9 - 7 * y).toFixed(2)}`));
 const [W, H] = [440, 120];
+/** Where the speed of each LFO stood last, free and in tempo: also after another tab was open. */
+const kept = { 1: { free: 48, sync: LFO_SYNC[3].from }, 2: { free: 48, sync: LFO_SYNC[3].from } };
 
 function Lfo({ m, n }: { m: Model; n: 1 | 2 }) {
   const id = (what: string) => `lfo${n}${what}`, cc = n === 1 ? 106 : 110, set = (what: string) => (v: number) => m.set(id(what), v);
@@ -33,9 +34,9 @@ function Lfo({ m, n }: { m: Model; n: 1 | 2 }) {
     return { shape: m.value(id('Shape')), speed: m.value(id('Speed')), depth: m.value(id('Depth')), target: m.value(id('Target')), off: m.reason(id('Depth')), param, at: param ? m.value(param.id) : 64, tied: param?.id === 'delayTime' && !!m.reason('delayTime'), program: m.program, stored: !!m.unit?.stored, name: m.programName(m.program) };
   });
   // The speed is one control on the unit; here it is free or a note length, and each remembers where it stood.
-  const free = useRef(48), sync = useRef(LFO_SYNC[3].from), synced = s.speed > FREE_TOP, off = !!s.off;
-  if (synced) sync.current = s.speed;
-  else free.current = s.speed;
+  const stood = kept[n], synced = s.speed > FREE_TOP, off = !!s.off;
+  if (synced) stood.sync = s.speed;
+  else stood.free = s.speed;
   const shape = LFO_SHAPES.findIndex((o) => s.shape <= o.to), option = optionOf(LFO_TARGETS, s.target), name = option.label.toLowerCase(), { param, at } = s;
   const clip = (v: number) => Math.max(0, Math.min(127, v)), y = (v: number) => (H - 4 - (H - 8) * v / 127).toFixed(1);
   const words = s.off ?? (!param ? `${option.label} does nothing in program ${s.program} (${s.name}).`
@@ -51,7 +52,7 @@ function Lfo({ m, n }: { m: Model; n: 1 | 2 }) {
           options={LFO_SHAPES.map((o, i) => ({ label: o.label, value: o.from, icon: <svg viewBox="0 0 36 18" aria-hidden="true"><path d={ICONS[i]} /></svg> }))} />
       </div>
       <div class="controls">
-        <Pick label="Speed" note={`CC ${cc + 1}`} off={off} on={synced ? 1 : 0} options={[{ label: 'Free', value: 0 }, { label: 'In tempo', value: 1 }]} pick={(v) => m.set(id('Speed'), v ? sync.current : free.current)} />
+        <Pick label="Speed" note={`CC ${cc + 1}`} off={off} on={synced ? 1 : 0} options={[{ label: 'Free', value: 0 }, { label: 'In tempo', value: 1 }]} pick={(v) => m.set(id('Speed'), v ? stood.sync : stood.free)} />
         {synced
           ? <Menu label="One cycle lasts" note={`CC ${cc + 1}`} param={id('Speed')} help={`Follows MIDI clock when there is one, else the internal tempo. CC ${cc + 1}, from 96.`} off={off} on={LFO_SYNC.findIndex((o) => s.speed >= o.from && s.speed <= o.to)} options={LFO_SYNC.map((o) => ({ label: o.label, value: o.from }))} pick={set('Speed')} reset={() => m.set(id('Speed'), LFO_SYNC[3].from)} />
           : <Knob label="Rate" note={`CC ${cc + 1}`} look="big" param={id('Speed')} help={`0.05 to 20 Hz. CC ${cc + 1}, 0 to 95. Double-click: 1 Hz.`} off={off} value={s.speed} max={FREE_TOP} reset={48} format={(v) => fmtHz(curves.lfoHz(v))} set={set('Speed')} />}

@@ -7,7 +7,8 @@
 import { MidiPorts, type MidiAccessLike, requestMidi } from 'jtx-panel-kit/core/midi';
 import type { Port } from 'jtx-panel-kit/core/port';
 import { sleep } from 'jtx-panel-kit/core/timer';
-import type { Model } from './model';
+import { takeLock } from './dsp/locks';
+import { type Model, UNIT_LOCK, lockOf } from './model';
 import { DUMP, StockDemo, type Who, ask, dumpProblem, isDemoDump, isDump, unpack, whoIsThere } from './stock';
 
 /** As long as a whole dump takes, and more: 1184 bytes are 0.4 s on the wire. */
@@ -16,6 +17,11 @@ const DUMP_MS = 4000;
 const SENT_MS = 900;
 /** Where the MIDI channel lies in the unit's memory. */
 const CHANNEL = 0x3E8;
+
+/** Another tab is connected: its messages would go to the unit in the middle of the step. */
+export class OtherTab extends Error {
+  override message = 'Another tab of this page is connected to a unit.';
+}
 
 export type BackupResult =
   /** channel: the unit's, or null when it is off */
@@ -75,7 +81,7 @@ export class StockSide {
     this.ports = null;
   }
 
-  /** @throws when the port goes meanwhile: what was sent may not have arrived */
+  /** @throws when the port goes meanwhile: what was sent may not have arrived; OtherTab: nothing was sent */
   private async withUnit<T>(why: string, job: (port: Port) => Promise<T>): Promise<T | null> {
     if (this.working || this.cannot) return null;
     const { m } = this, { log } = m;
@@ -84,9 +90,16 @@ export class StockSide {
     const stop = from.listen((message) => log.add('in', message));
     // Nobody may connect while this talks to the unit. Not the kit's `powerOn`: only the last step writes, and it takes a second.
     const free = line ? m.link.hold(why) : () => {};
+    const locks: (() => Promise<unknown>)[] = [];
     this.working = true;
     m.tell('notice');
     try {
+      // The same for the other tabs, by the locks that a connection takes: this page's, and the one of the page before version 6.
+      if (line) for (const name of [UNIT_LOCK, lockOf((this.ports as MidiPorts).chosen.output?.name ?? 'MIDI')]) {
+        const release = await takeLock(name);
+        if (!release) throw new OtherTab();
+        locks.push(release);
+      }
       const out = await job({
         name: from.name, listen: (fn) => from.listen(fn), close: () => {},
         send: (message) => {
@@ -100,6 +113,7 @@ export class StockSide {
     } finally {
       stop();
       free();
+      for (const release of locks) void release();
       this.working = false;
       m.tell('notice');
     }

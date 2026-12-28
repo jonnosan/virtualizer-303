@@ -3,7 +3,7 @@
  * What the page does since version 6 and did not do before: a MIDI interface that goes and comes back, another port, a unit that is switched on later, a tab
  * that nobody looks at. On the real firmware, emulated, on pretend time. (That everything else is as it was: tests/golden.)
  */
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { compilePackage } from '../src/dsp/package';
 import { Lab } from '../src/lab';
 import { Model } from '../src/model';
@@ -88,8 +88,9 @@ it('the unit was switched off meanwhile: its drum controls are at their defaults
   expect([m.program, m.value('808.kick.level')]).toEqual([0, 64]);
 });
 
-it('unplugged in the middle of an upload: the job goes no further, also when the port is back at once; the setups are put right from the browser', async () => {
-  for (const gap of [0, 700, 30_000]) for (const at of ['Writing the program', 'Setting the starting values', 'Putting the setups back']) {
+describe('unplugged in the middle of an upload: the job goes no further, also when the port is back at once; the setups are put right from the browser', () => {
+  // one test for each place and gap: together they take most of a minute, on a slower machine several
+  it.each([0, 700, 30_000].flatMap((gap) => ['Writing the program', 'Setting the starting values', 'Putting the setups back'].map((at) => [at, gap] as const)))('%s, back after %i ms', async (at, gap) => {
     const { m, cable, lab } = await page();
     await during(m.unit!.setups.save(3));
     const before = cable.eeprom;
@@ -112,8 +113,8 @@ it('unplugged in the middle of an upload: the job goes no further, also when the
     if (m.lab) await during(lab.back());
     expect(m.lab).toBeNull();
     m.stop();
-  }
-}, 60_000);
+  });
+});
 
 it('a long job: no second one, no other port, no disconnecting, and no polling into it', async () => {
   const { m, cable, lab } = await page();

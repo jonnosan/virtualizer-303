@@ -16,7 +16,7 @@
     "typecheck": "tsc --noEmit --preserveSymlinks -p ."
   },
   "dependencies": {
-    "jtx-panel-kit": "git+https://github.com/jonnosan/jtx-panel-kit.git#a5e2782a9ccad424cbf983144352543f7602fa90",
+    "jtx-panel-kit": "git+https://github.com/jonnosan/jtx-panel-kit.git#56cdfd44523be36b89f6fa9fae81ea9815304ed3",
     "preact": "11.2.0"
   },
   "devDependencies": {

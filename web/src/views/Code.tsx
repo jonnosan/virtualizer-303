@@ -60,7 +60,7 @@ function Editing({ t }: { t: Things }) {
       {code.safe && missing && <p class="mute" id="left-out">{missing.message}. This unit leaves such writes out, so here it is no fault.</p>}
       {([[c.missing, false, 'on notes and controllers'], [c.missingAtPowerOn, true, 'at power-on']] as const).map(([list, on, when]) => list.length > 0 && <p key={when}><button type="button" class="small" data-add={on ? 'power-on' : 'live'} onClick={() => d.addReads(on)}>Add the reads</button> <span class="mute">of what the firmware writes {when}</span></p>)}
       <div class="row">
-        <button type="button" class="main" id="draft-load" disabled={!p || !!noLoad} title={noLoad || undefined} onClick={() => p && void code.load(p)}>Upload and run</button>
+        <button type="button" class="main" id="draft-load" disabled={!p || !!noLoad} title={noLoad || undefined} onClick={() => { d.check(); if (d.program) void code.load(d.program); }}>Upload and run</button>
         <button type="button" id="draft-save" onClick={() => { const f = d.save(); if (f) saveFile(f.name, f.bytes); else t.model.say('The values and controls are no valid JSON yet.', true); }}>Save as a file</button>
       </div>
     </section>
@@ -93,13 +93,13 @@ function PowerOnStart({ t }: { t: Things }) {
   const { model: m, code, lab } = t, no = code.why('load'), p = code.draft.program;
   const install = async () => {
     code.draft.check();
-    const now = code.draft.program?.compiled;
-    if (!now) return;
+    const p = code.draft.program, now = p?.compiled;
+    if (!p || !now) return;
     const differs = powerOnDifferences(now).length, replace = lab.wouldReplaceKept;
     if (!await agree(t, { lines: [`Start "${now.name}" at every power-on?`, INSTALL_WARNING, ...(m.features.user ? ['Program 5 lies in the same place and cannot be used meanwhile. For most programs "Store in the unit" above is the better way: it leaves the setups alone and keeps the starting values.'] : []),
       ...(differs ? [`${differs} of its ${now.start.size} slots start with another value than in the file.`] : [])], yes: 'Install' })) return;
     if (replace && !await agree(t, { lines: ['Replace the setups this browser keeps?', 'This browser still keeps the setups from an earlier installation. There is room for one backup only: this installation replaces it. If you may need it, cancel and use "Save the kept backup" first.'], yes: 'Replace them' })) return;
-    const backup = await code.does(() => lab.install(now, replace));
+    const backup = await code.install(p, replace);
     if (backup) saveFile('setups-backup.json', backup);
   };
   const remove = async (backup?: Backup) => {

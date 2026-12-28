@@ -135,6 +135,8 @@ def main() -> int:
         two.evaluate('virtualizer.slots.show(true)')
         until(two, 'virtualizer.slots.list?.length === 8')
         assert not two.evaluate('virtualizer.slots.list.some((x) => x.ok)'), 'the second tab has the first one\'s setups'
+        # and it says so
+        assert 'keeps nothing after you leave it' in two.inner_text('#demo-forgets') and not page.locator('#demo-forgets').count()
         two.evaluate('virtualizer.slots.save(1)')
         until(two, 'virtualizer.slots.list[1].ok')
         two.wait_for_timeout(500)

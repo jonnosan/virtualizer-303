@@ -238,11 +238,15 @@ describe.skipIf(!OLD)('a visit, old page beside new', () => {
         Object.defineProperty(navigator, 'locks', { value: new FakeLocks(), configurable: true });
         const b = await visit(second, async ({ p }) => { await pause(1500); return shown(p); }, {}, eepromOf(a.eeprom));
         const ports = JSON.parse(storage.map.get('virtualizer-303.ports') ?? 'null');
+        expect(b.ram[0x53], 'the unit was off meanwhile, so it plays a program of its own').not.toBe(0xFF);
         return { kept, answer: b.answer, left: b.kept, ports, sent: b.sent };
       };
-      const want = await story('old', 'old');
+      const want = await story('old', 'old'), RUNNING = 'virtualizer-303.dsp.running';
+      // The one thing that is better now: the old page goes by the note that a program was sent, and says that it runs. The new one looks at what the unit's
+      // display bytes say, which it reads anyway, and drops the note.
+      const looked = { ...want, answer: { ...want.answer, at: want.answer.at.map((x: unknown, i: number) => (i === 4 ? null : x)) }, left: want.left.filter(([k]) => k !== RUNNING) };
       expect(want.kept.length, what).toBeGreaterThan(0);
-      for (const [x, y] of [['old', 'new'], ['new', 'old'], ['new', 'new']] as const) expect(await story(x, y), `${what} ${dead}: ${x}, then ${y}`).toEqual(want);
+      for (const [x, y] of [['old', 'new'], ['new', 'old'], ['new', 'new']] as const) expect(await story(x, y), `${what} ${dead}: ${x}, then ${y}`).toEqual(y === 'new' ? looked : want);
     }
   }, 600_000);
 });

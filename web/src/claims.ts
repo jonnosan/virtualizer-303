@@ -39,7 +39,7 @@ export const CLAIMS = {
   kitChoice: v5('The 808 kit of programs 1 and 3'),
   clap: v5('The max 606\'s clap'),
   duo: v5('Program 6, the 808 and the 606 together'),
-  check: v5('Asking a unit whether firmware 3.03 is in it, on the Firmware tab'),
+  check: no('Asking a unit whether firmware 3.03 is in it, on the Firmware tab', 'Version 5 counted it as tried, but there is no record of how; on a simulated unit only'),
   backup: no('Reading the presets of a unit with its original firmware'),
   restore: no('Sending a backup to a unit with its original firmware'),
   install: no('A DSP program that starts at power-on'),
