@@ -55,30 +55,30 @@ Whatever has only run on the demo unit carries a small "untested" label in the p
 
 | Part | On a real unit | How |
 |---|---|---|
-| Connecting to a unit through a MIDI interface | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
+| Connecting to a unit through a MIDI interface | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden). Version 6, 28 Dec 2026: connected, left and connected again |
 | The MIDI interface unplugged and in again: the page goes on by itself | no | New in version 6; on a simulated unit only |
 | Another MIDI port chosen while connected | no | New in version 6; on a simulated unit only |
-| Changing the unit's MIDI channels | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
-| The mirrored display, lights and keys | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
-| Turning the wheel from the page | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
-| Changing the program | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
-| The sound controls | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
+| Changing the unit's MIDI channels | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden). Version 6, 28 Dec 2026: set to 7, read back, and set back to 9 |
+| The mirrored display, lights and keys | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden). Version 6, 28 Dec 2026: four keys, and the pages that they lead to |
+| Turning the wheel from the page | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden). Version 6, 28 Dec 2026: four steps up and down |
+| Changing the program | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden). Version 6, 28 Dec 2026: 0 to 4 and 6 to 10 |
+| The sound controls | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden). Version 6, 28 Dec 2026: 21 controls moved in program 0, and read back from the unit |
 | The second oscillator's controls | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
 | Drive and output level | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
 | The delay controls | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
 | The live input and FX mode | yes | Version 5, December 2026: tried by hand, it worked. Version 6 sends the same (tests/golden) |
-| Playing the unit from the page | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
-| Playing the drums from the page | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
-| The drum controls | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
+| Playing the unit from the page | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden). Version 6, 28 Dec 2026: three notes, two of them overlapping, recorded: the pitch right, silent after |
+| Playing the drums from the page | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden). Version 6, 28 Dec 2026: the eleven drums, recorded |
+| The drum controls | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden). Version 6, 28 Dec 2026: all controls of the 808 moved |
 | The drum pans | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
-| Start, stop, tempo and the live position | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
+| Start, stop, tempo and the live position | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden). Version 6, 28 Dec 2026: started and stopped, recorded; the position moved |
 | Following a MIDI clock from another device | yes | Version 5, December 2026: tried by hand, it worked. Version 6 sends the same (tests/golden) |
 | Choosing built-in and random patterns | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
-| The LFO controls | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
-| Saving, loading and erasing setups | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
-| Setups as files | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
-| Uploading a DSP program | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
-| Storing a program of your own in the unit | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
+| The LFO controls | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden). Version 6, 28 Dec 2026: every control moved and read back |
+| Saving, loading and erasing setups | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden). Version 6, 28 Dec 2026: one saved in slot 7 and erased; the others the same before and after |
+| Setups as files | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden). Version 6, 28 Dec 2026: all of them downloaded, four times the same |
+| Uploading a DSP program | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden). Version 6, 28 Dec 2026: mono101 bass loaded, played and recorded, and the way back |
+| Storing a program of your own in the unit | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden). Version 6, 28 Dec 2026: a stored program opened, and stored again |
 | The 808 kit of programs 1 and 3 | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
 | The max 606's clap | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |
 | Program 6, the 808 and the 606 together | yes | Version 5, December 2026: the page passed its own tests on a real unit. Version 6 sends the same (tests/golden) |

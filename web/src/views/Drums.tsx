@@ -98,6 +98,7 @@ function Desk({ m, kit }: { m: Model; kit: Kit }) {
       </div>
       <Part title="Voices" of="drums" extra={<button type="button" class="small" id="kit-reset" onClick={() => { for (const p of mine) m.set(p.id, p.default as number); }}>Reset the kit</button>}
         quiet={small ? 'Not stored in setups; a change of program or kit resets them.' : 'Not stored in setups; a program change resets them.'}>
+        <p class="hint" id="drums-told">The unit can't say where these stand. After connecting, the page shows where they are after a program change.</p>
         <div class="desk">
           {columns.map(([name, ...group]) => (
             <section class="voice" key={name}><h3>{name} {kit === 'max606' && name === 'Clap' && <Tag of="clap" />}</h3>
